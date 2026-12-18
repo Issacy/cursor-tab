@@ -7,14 +7,14 @@ export function hasApi(context: vs.ExtensionContext, name: typeof proposals[numb
 }
 
 async function promptForRestart(backup?: string) {
-    const quit = { title: 'Quit VS Code' };
-    const later = { title: 'Later', isCloseAffordance: true };
+    const quit = { title: vs.l10n.t('Quit VS Code') };
+    const later = { title: vs.l10n.t('Later'), isCloseAffordance: true };
     const choice = await vs.window.showInformationMessage(
-        'Cursor Tab: Completely quit all VS Code windows to activate the proposed APIs.',
+        vs.l10n.t('Cursor Tab: Completely quit all VS Code windows to activate the proposed APIs.'),
         {
             modal: true,
-            detail: 'The configuration is saved. Choose Quit VS Code to close all windows, then start VS Code again. ' +
-                'Reload Window is not enough.' + (backup ? '\n\nBackup: ' + backup : '')
+            detail: vs.l10n.t('The configuration is saved. Choose Quit VS Code to close all windows, then start VS Code again. Reload Window is not enough.') +
+                (backup ? '\n\n' + vs.l10n.t('Backup: {0}', backup) : '')
         }, quit, later
     );
     if (choice !== quit) return;
@@ -27,7 +27,7 @@ async function promptForRestart(backup?: string) {
     } catch {
         // Some VS Code builds do not expose the internal quit command.
     }
-    await vs.window.showInformationMessage('Cursor Tab: Please quit all VS Code windows manually and start VS Code again.');
+    await vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Please quit all VS Code windows manually and start VS Code again.'));
 }
 
 export function registerProposals(context: vs.ExtensionContext) {
@@ -37,7 +37,7 @@ export function registerProposals(context: vs.ExtensionContext) {
     async function prompt(manual: boolean) {
         if (prompting) return;
         if (!missing.length) {
-            if (manual) void vs.window.showInformationMessage('Cursor Tab: Both proposed APIs are enabled.');
+            if (manual) void vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Both proposed APIs are enabled.'));
             return;
         }
         prompting = true;
@@ -47,21 +47,18 @@ export function registerProposals(context: vs.ExtensionContext) {
                 await promptForRestart();
                 return;
             }
-            const result = await vs.window.showWarningMessage('Enable proposed APIs for Cursor Tab?', {
+            const result = await vs.window.showWarningMessage(vs.l10n.t('Enable proposed APIs for Cursor Tab?'), {
                 modal: true,
-                detail: 'Enable Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\n' +
-                    'Enable will back up and update only the Cursor Tab entry in ' + plan.path +
-                    '. A full VS Code restart is required.\n\nMissing: ' + missing.join(', ')
-            }, 'Enable', 'Later', "Don't Ask Again");
-            if (result === "Don't Ask Again") {
+                detail: vs.l10n.t('Enable Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}', plan.path, missing.join(', '))
+            }, vs.l10n.t('Enable'), vs.l10n.t('Later'), vs.l10n.t("Don't Ask Again"));
+            if (result === vs.l10n.t("Don't Ask Again")) {
                 await settings().update('remindProposedApi', false, vs.ConfigurationTarget.Global);
-            } else if (result === 'Enable') {
+            } else if (result === vs.l10n.t('Enable')) {
                 const backup = await grant(plan, context.globalStorageUri.fsPath);
                 await promptForRestart(backup);
             }
         } catch {
-            void vs.window.showWarningMessage('Cursor Tab: Could not verify or update this installation. ' +
-                'You can fully quit VS Code and launch it with --enable-proposed-api=issacy.cursor-tab instead.');
+            void vs.window.showWarningMessage(vs.l10n.t('Cursor Tab: Could not verify or update this installation. You can fully quit VS Code and launch it with --enable-proposed-api=issacy.cursor-tab instead.'));
         } finally {
             prompting = false;
         }

@@ -35,13 +35,13 @@ export function activate(context: vs.ExtensionContext) {
         terminal.pause();
         clear(true);
         blocked = true;
-        update('Access denied');
-        void window.showErrorMessage('Cursor Tab: Session expired or Tab access denied. Suggestions paused. Sign in again or check account access.');
+        update(vs.l10n.t('Access denied'));
+        void window.showErrorMessage(vs.l10n.t('Cursor Tab: Session expired or Tab access denied. Suggestions paused. Sign in again or check account access.'));
     }
 
-    function update(message = enabledFolder ? 'On' : 'Off') {
+    function update(message = enabledFolder ? vs.l10n.t('On') : vs.l10n.t('Off')) {
         status.text = '$(edit) Cursor Tab: ' + message;
-        status.tooltip = 'Toggle suggestions for the current folder';
+        status.tooltip = vs.l10n.t('Toggle suggestions for the current folder');
         status.command = 'cursorTab.toggle';
         status.show();
     }
@@ -82,7 +82,7 @@ export function activate(context: vs.ExtensionContext) {
         const controller = signingIn = new AbortController();
         try {
             await window.withProgress({
-                location: vs.ProgressLocation.Notification, title: 'Cursor Tab: Approve login in your browser', cancellable: true
+                location: vs.ProgressLocation.Notification, title: vs.l10n.t('Cursor Tab: Approve login in your browser'), cancellable: true
             }, async (_, cancel) => {
                 const listener = cancel.onCancellationRequested(() => controller.abort());
                 try {
@@ -95,12 +95,12 @@ export function activate(context: vs.ExtensionContext) {
                         terminal.resume();
                         blocked = false;
                         update();
-                        void window.showInformationMessage('Cursor Tab: Signed in. Toggle suggestions in a trusted folder to try Tab access.');
+                        void window.showInformationMessage(vs.l10n.t('Cursor Tab: Signed in. Toggle suggestions in a trusted folder to try Tab access.'));
                     }
                 } finally { listener.dispose(); }
             });
         } catch {
-            if (!controller.signal.aborted) void window.showErrorMessage('Cursor Tab: Browser sign-in failed or timed out.');
+            if (!controller.signal.aborted) void window.showErrorMessage(vs.l10n.t('Cursor Tab: Browser sign-in failed or timed out.'));
         } finally { signingIn = undefined; }
     }
 
@@ -111,15 +111,14 @@ export function activate(context: vs.ExtensionContext) {
             return;
         }
         const root = folder(window.activeTextEditor);
-        if (!root) return window.showInformationMessage('Open a file in a trusted local folder first.');
+        if (!root) return window.showInformationMessage(vs.l10n.t('Open a file in a trusted local folder first.'));
         if (!await context.secrets.get(secret)) return signIn();
         const choice = await window.showWarningMessage(
-            'Enable Cursor Tab for this session?',
-            { modal: true, detail: 'Eligible files in ' + vs.Uri.parse(root).fsPath +
-                ' will send their full text, relative path, language and cursor position to Cursor as you type. Unsaved changes are included. Disable before editing secrets.' },
-            'Enable'
+            vs.l10n.t('Enable Cursor Tab for this session?'),
+            { modal: true, detail: vs.l10n.t('Eligible files in {0} will send their full text, relative path, language and cursor position to Cursor as you type. Unsaved changes are included. Disable before editing secrets.', vs.Uri.parse(root).fsPath) },
+            vs.l10n.t('Enable')
         );
-        if (choice !== 'Enable' || folder(window.activeTextEditor) !== root) return;
+        if (choice !== vs.l10n.t('Enable') || folder(window.activeTextEditor) !== root) return;
         blocked = false;
         enabledFolder = root;
         clear();
@@ -139,16 +138,16 @@ export function activate(context: vs.ExtensionContext) {
         const atTarget = editor.selection.active.isEqual(range.start);
         const summary = edit.text.replace(/\r?\n/g, ' ↵ ');
         const hover = new vs.MarkdownString();
-        hover.appendText('Cursor Tab replacement\n');
+        hover.appendText(vs.l10n.t('Cursor Tab replacement') + '\n');
         if (edit.text) hover.appendCodeblock(edit.text, doc.languageId);
-        else hover.appendText('Delete highlighted text');
+        else hover.appendText(vs.l10n.t('Delete highlighted text'));
         editor.setDecorations(decoration, [{
             range, hoverMessage: hover,
             renderOptions: { after: { contentText: edit.text ? '→ ' + summary.slice(0, 110) +
-                (summary.length > 110 ? '…' : '') : 'Delete' } }
+                (summary.length > 110 ? '…' : '') : vs.l10n.t('Delete') } }
         }]);
         void commands.executeCommand('setContext', 'cursorTab.pending', true);
-        update(atTarget ? 'Tab to apply' : 'Tab → line ' + (range.start.line + 1));
+        update(atTarget ? vs.l10n.t('Tab to apply') : vs.l10n.t('Tab → line {0}', range.start.line + 1));
     }
 
     async function accept() {
@@ -162,7 +161,7 @@ export function activate(context: vs.ExtensionContext) {
         if (!editor.selection.active.isEqual(start)) {
             editor.selection = new vs.Selection(start, start);
             editor.revealRange(new vs.Range(start, start), vs.TextEditorRevealType.InCenterIfOutsideViewport);
-            update('Tab to apply');
+            update(vs.l10n.t('Tab to apply'));
             return;
         }
         const end = doc.positionAt(edit.end);
@@ -173,14 +172,14 @@ export function activate(context: vs.ExtensionContext) {
 
     async function request(editor: vs.TextEditor, manual = false) {
         if (editor !== window.activeTextEditor || !eligible(editor)) {
-            if (manual) void window.showInformationMessage('Cursor Tab: Enable suggestions and select a supported local code file.');
+            if (manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: Enable suggestions and select a supported local code file.'));
             return;
         }
         clear();
         const controller = active = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
         const doc = editor.document, version = doc.version, pos = editor.selection.active;
-        update('Predicting…');
+        update(vs.l10n.t('Predicting…'));
         try {
             const token = await context.secrets.get(secret);
             if (!token) throw new TabDenied();
@@ -196,15 +195,15 @@ export function activate(context: vs.ExtensionContext) {
             active = undefined;
             update();
             if (queue.length) present(editor, queue);
-            else if (manual) void window.showInformationMessage('Cursor Tab: No edit suggested.');
+            else if (manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: No edit suggested.'));
         } catch (error) {
             if (active !== controller) return;
             active = undefined;
             if (error instanceof TabDenied) {
                 accessDenied();
             } else {
-                update('Request failed');
-                if (manual) void window.showWarningMessage('Cursor Tab: Connection failed, timed out, or received an unsupported response.');
+                update(vs.l10n.t('Request failed'));
+                if (manual) void window.showWarningMessage(vs.l10n.t('Cursor Tab: Connection failed, timed out, or received an unsupported response.'));
             }
         }
     }
@@ -261,7 +260,7 @@ export function activate(context: vs.ExtensionContext) {
             } catch {
                 canExclude = false;
                 excludedFolder = undefined;
-                void window.showWarningMessage('Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.');
+                void window.showWarningMessage(vs.l10n.t('Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.'));
             }
         }
         inline = vs.languages.registerInlineCompletionItemProvider({ scheme: 'file' }, inlineProvider);
@@ -280,7 +279,7 @@ export function activate(context: vs.ExtensionContext) {
             enabledFolder = undefined;
             clear(true);
             await context.secrets.delete(secret);
-            void window.showInformationMessage('Cursor Tab: Local session removed.');
+            void window.showInformationMessage(vs.l10n.t('Cursor Tab: Local session removed.'));
         }),
         commands.registerCommand('cursorTab.toggle', toggle),
         commands.registerCommand('cursorTab.suggest', () => window.activeTextEditor && request(window.activeTextEditor, true)),
@@ -293,7 +292,7 @@ export function activate(context: vs.ExtensionContext) {
             }
         }),
         workspace.onDidChangeTextDocument(changed),
-        window.onDidChangeActiveTextEditor(() => { clear(); if (blocked) update('Access denied'); }),
+        window.onDidChangeActiveTextEditor(() => { clear(); if (blocked) update(vs.l10n.t('Access denied')); }),
         window.onDidChangeTextEditorSelection(e => {
             if (e.textEditor !== window.activeTextEditor) return;
             if (active) clear();

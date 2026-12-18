@@ -6,19 +6,20 @@ const {Readable} = require('node:stream')
 const {setTimeout: wait} = require('node:timers/promises')
 const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 
-function session(grants, root) {
+function session(grants, root, messages = {}) {
   const config = {remindProposedApi:false}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
   const state = {commands:{},sent:[],config,terminal}
   const event = () => ({dispose(){}})
   const events = new EventEmitter()
   const vscode = {
+    l10n:{t:(key,...args)=>(messages[key]??key).replace(/\{(\d+)\}/g,(_,n)=>args[n])},
     env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
-    RelativePattern:class {constructor(root){this.root=root}}, Uri:{parse:v=>v},
+    RelativePattern:class {constructor(root){this.root=root}}, Uri:{parse:v=>({fsPath:v})},
     window:{
       activeTerminal:terminal,activeTextEditor:{document:{uri:{scheme:'file'}}},
       showWarningMessage:async()=> 'Enable',showInformationMessage(){},showErrorMessage(){},
-      createTextEditorDecorationType:event,createStatusBarItem:()=>({show(){}}),
+      createTextEditorDecorationType:event,createStatusBarItem:()=> (state.status={show(){}}),
       onDidChangeActiveTerminal:event,onDidCloseTerminal:event,
       onDidChangeActiveTextEditor:event,onDidChangeTextEditorSelection:event,
       registerTerminalCompletionProvider(provider){
@@ -154,4 +155,56 @@ test('restart dialog appears after verified grants and quits only with explicit 
   await ready.command('enableProposedApi')
   assert.equal(dialogs.at(-1).options,undefined)
   assert.match(dialogs.at(-1).title,/enabled/)
+})
+
+test('Simplified Chinese covers the manifest and preserves the command IDs',()=>{
+  const manifest = require('../package.json')
+  const en = require('../package.nls.json')
+  const zh = require('../package.nls.zh-cn.json')
+  assert.deepEqual(Object.keys(zh).sort(),Object.keys(en).sort())
+  for (const [,key] of JSON.stringify(manifest).matchAll(/%([\w.]+)%/g)) {
+    assert.ok(en[key])
+    assert.match(zh[key],/[\u4e00-\u9fff]/)
+  }
+  assert.equal(manifest.contributes.commands.length,8)
+  for(const cmd of manifest.contributes.commands) {
+    assert.equal(cmd.title,'%command.'+cmd.command.slice('cursorTab.'.length)+'%')
+  }
+})
+
+test('Chinese dialogs preserve grant, defer, opt out, and editor and terminal consent',async t=>{
+  const zh=require('../l10n/bundle.l10n.zh-cn.json')
+  for(const [en,cn] of Object.entries(zh)){
+    assert.deepEqual(cn.match(/\{\d+\}/g)?.sort(),en.match(/\{\d+\}/g)?.sort())
+  }
+  const fs=require('node:fs/promises')
+  const {join}=require('node:path')
+  const root=await fs.mkdtemp(join(__dirname,'../build/zh-'))
+  t.after(()=>fs.rm(root,{recursive:true,force:true}))
+  const file=join(root,'product.json')
+  const initial=JSON.stringify({nameShort:'Code',applicationName:'code'})
+  await fs.writeFile(file,initial)
+  const s=session([],root,zh)
+  const ui=s.vscode.window
+  const events=[]
+  let answer='不再提示'
+  ui.showWarningMessage=async (...args)=>{events.push(args);return answer}
+  ui.showInformationMessage=async (...args)=>{events.push(args);return args.at(-1)}
+  await s.command('enableProposedApi')
+  assert.equal(s.config.remindProposedApi,false)
+  assert.equal(await fs.readFile(file,'utf8'),initial)
+  assert.deepEqual(events[0].slice(2),['启用','稍后','不再提示'])
+  assert.ok(events[0][1].detail.includes(file))
+  answer='启用'
+  await s.command('enableProposedApi')
+  assert.deepEqual(events.at(-1).slice(2).map(b=>b.title),['退出 VS Code','稍后'])
+  assert.match(events.at(-1)[1].detail,/备份/)
+  assert.match(s.status.text,/已关闭/)
+  await s.command('toggle')
+  assert.match(s.status.text,/已开启/)
+  const shell=session(['terminalCompletionProvider'],root,zh)
+  shell.vscode.window.showWarningMessage=ui.showWarningMessage
+  await shell.command('toggleTerminal')
+  assert.match(events.at(-1)[1].detail,/命令行/)
+  assert.ok(shell.provider)
 })

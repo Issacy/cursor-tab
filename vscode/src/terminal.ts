@@ -77,7 +77,7 @@ export function registerTerminal(context: vs.ExtensionContext, secret: string, d
             try {
                 registration = register!(provider, ' ', '-');
             } catch {
-                void window.showWarningMessage('Cursor Tab: Terminal API unavailable. Check proposed API access and restart VS Code.');
+                void window.showWarningMessage(vs.l10n.t('Cursor Tab: Terminal API unavailable. Check proposed API access and restart VS Code.'));
             }
         }
     }
@@ -86,27 +86,27 @@ export function registerTerminal(context: vs.ExtensionContext, secret: string, d
         if (enabled()) {
             await config().update('terminal.enabled', false, vs.ConfigurationTarget.Global);
             refresh();
-            void window.showInformationMessage('Cursor Tab: Terminal suggestions off.');
+            void window.showInformationMessage(vs.l10n.t('Cursor Tab: Terminal suggestions off.'));
             return;
         }
         if (!supported) return commands.executeCommand('cursorTab.enableProposedApi');
-        if (!local()) return window.showInformationMessage('Cursor Tab: Open a trusted local window first.');
+        if (!local()) return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted local window first.'));
         if (!await context.secrets.get(secret)) return commands.executeCommand('cursorTab.signIn');
-        const answer = await window.showWarningMessage('Enable Cursor Tab terminal suggestions?', {
+        const answer = await window.showWarningMessage(vs.l10n.t('Enable Cursor Tab terminal suggestions?'), {
             modal: true,
-            detail: 'In trusted local windows, the current command line (including arguments) and caret position will be sent to Cursor. This stays enabled across restarts. Filters cannot detect all secrets. Turn off before entering credentials.'
-        }, 'Enable');
-        if (answer !== 'Enable' || !local()) return;
+            detail: vs.l10n.t('In trusted local windows, the current command line (including arguments) and caret position will be sent to Cursor. This stays enabled across restarts. Filters cannot detect all secrets. Turn off before entering credentials.')
+        }, vs.l10n.t('Enable'));
+        if (answer !== vs.l10n.t('Enable') || !local()) return;
         paused = false;
         await config().update('terminal.enabled', true, vs.ConfigurationTarget.Global);
         refresh();
         if (registration) {
             const suggest = workspace.getConfiguration('terminal.integrated.suggest');
             if (suggest.get('enabled') === false) {
-                const open = await window.showInformationMessage('Cursor Tab: Enable VS Code terminal suggestions to see results.', 'Open Settings');
+                const open = await window.showInformationMessage(vs.l10n.t('Cursor Tab: Enable VS Code terminal suggestions to see results.'), vs.l10n.t('Open Settings'));
                 if (open) await commands.executeCommand('workbench.action.openSettings', 'terminal.integrated.suggest.enabled');
             } else {
-                void window.showInformationMessage('Cursor Tab: Terminal suggestions on. Press Ctrl+Space in an integrated shell.');
+                void window.showInformationMessage(vs.l10n.t('Cursor Tab: Terminal suggestions on. Press Ctrl+Space in an integrated shell.'));
             }
         }
     }

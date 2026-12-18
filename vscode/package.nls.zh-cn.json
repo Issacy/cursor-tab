@@ -1,0 +1,16 @@
+{
+  "displayName": "Cursor Tab（非官方）",
+  "description": "在 VS Code 中使用 Cursor Tab 的行内补全和下一处编辑建议。非官方实验版。",
+  "terminal.description": "使用 Cursor Tab 补全终端命令。",
+  "config.excludeCopilot": "启用 Cursor Tab 时，在当前已启用的文件夹中排除 Copilot 的行内补全和下一处编辑建议。需要授权实验性 API inlineCompletionsAdditions。",
+  "config.terminal.enabled": "在受信任的本地窗口中，将当前命令行及参数发送给 Cursor 以获取补全。输入敏感信息前请关闭此项。需要授权实验性 API terminalCompletionProvider。",
+  "config.remindProposedApi": "如果尚未授权可选的 VS Code 实验性 API，启动时显示提醒。",
+  "command.enableProposedApi": "启用实验性 API",
+  "command.toggleTerminal": "切换终端补全",
+  "command.signIn": "通过浏览器登录",
+  "command.signOut": "退出本地登录",
+  "command.toggle": "切换本次会话的编辑器补全",
+  "command.suggest": "请求补全",
+  "command.accept": "跳转到下一处编辑或接受修改",
+  "command.dismiss": "取消建议"
+}

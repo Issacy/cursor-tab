@@ -1,9 +1,9 @@
 {
   "name": "cursor-tab",
-  "displayName": "Cursor Tab for VS Code (Unofficial)",
-  "version": "0.2.1",
+  "displayName": "%displayName%",
+  "version": "0.2.2",
   "publisher": "Issacy",
-  "description": "Unofficial Cursor Tab integration for VS Code. Experimental inline completions and next edit suggestions.",
+  "description": "%description%",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -17,6 +17,7 @@
     "Programming Languages",
     "Other"
   ],
+  "l10n": "./l10n",
   "main": "./dist/extension.js",
   "extensionKind": [
     "ui"
@@ -39,7 +40,7 @@
   "contributes": {
     "terminal": {
       "completionProviders": [
-        { "description": "Suggest shell command continuations using Cursor Tab." }
+        { "description": "%terminal.description%" }
       ]
     },
     "configuration": {
@@ -49,19 +50,19 @@
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "Exclude Copilot completions and next edits in the enabled folder while Cursor Tab is on. Requires the inlineCompletionsAdditions proposed API."
+          "description": "%config.excludeCopilot%"
         },
         "cursorTab.terminal.enabled": {
           "type": "boolean",
           "scope": "application",
           "default": false,
-          "description": "Send the current shell command line and arguments to Cursor for suggestions in trusted local windows. Disable before entering secrets. Requires terminalCompletionProvider."
+          "description": "%config.terminal.enabled%"
         },
         "cursorTab.remindProposedApi": {
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "Prompt at startup if optional VS Code proposed APIs are missing."
+          "description": "%config.remindProposedApi%"
         }
       }
     },
@@ -69,42 +70,42 @@
       {
         "command": "cursorTab.enableProposedApi",
         "category": "Cursor Tab",
-        "title": "Enable Proposed API"
+        "title": "%command.enableProposedApi%"
       },
       {
         "command": "cursorTab.toggleTerminal",
         "category": "Cursor Tab",
-        "title": "Toggle Terminal Suggestions"
+        "title": "%command.toggleTerminal%"
       },
       {
         "command": "cursorTab.signIn",
         "category": "Cursor Tab",
-        "title": "Sign In via Browser"
+        "title": "%command.signIn%"
       },
       {
         "command": "cursorTab.signOut",
         "category": "Cursor Tab",
-        "title": "Sign Out Locally"
+        "title": "%command.signOut%"
       },
       {
         "command": "cursorTab.toggle",
         "category": "Cursor Tab",
-        "title": "Toggle Suggestions for This Session"
+        "title": "%command.toggle%"
       },
       {
         "command": "cursorTab.suggest",
         "category": "Cursor Tab",
-        "title": "Request Suggestion"
+        "title": "%command.suggest%"
       },
       {
         "command": "cursorTab.accept",
         "category": "Cursor Tab",
-        "title": "Go to or Accept Next Edit"
+        "title": "%command.accept%"
       },
       {
         "command": "cursorTab.dismiss",
         "category": "Cursor Tab",
-        "title": "Dismiss Suggestion"
+        "title": "%command.dismiss%"
       }
     ],
     "keybindings": [

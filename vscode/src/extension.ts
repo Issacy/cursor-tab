@@ -34,11 +34,12 @@ type Pending = {
     prefix?: string;
     armed?: boolean;
     hover?: boolean;
+    shown?: vs.InlineCompletionItem;
     applying?: boolean;
     editor: vs.TextEditor;
     version: number;
     queue: Edit[];
-    inline: boolean;
+    kind: 'ghost' | 'edit' | 'decoration';
     trace?: Trace;
 };
 
@@ -47,6 +48,7 @@ export function activate(context: vs.ExtensionContext) {
     const status = window.createStatusBarItem(vs.StatusBarAlignment.Right, 15);
     status.name = 'Cursor Tab';
     const preview = createPreview(context);
+    let canUseInlineEdits = hasApi(context, 'inlineCompletionsAdditions');
     const log = registerLogging(context);
     const config = () => workspace.getConfiguration('cursorTab');
     let session = new AbortController();
@@ -82,7 +84,7 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     const keys = new Map<string, boolean>();
-    function setContext(key: 'active' | 'pending' | 'inline' | 'canTab', value: boolean) {
+    function setContext(key: 'active' | 'pending' | 'inline' | 'canTab' | 'nativeEdit', value: boolean) {
         if (keys.get(key) === value) return;
         keys.set(key, value);
         void commands.executeCommand('setContext', 'cursorTab.' + key, value);
@@ -109,16 +111,17 @@ export function activate(context: vs.ExtensionContext) {
 
     function clearPreview(hideInline: boolean) {
         if (pending) {
-            if (hideInline && pending.inline && pending.editor === window.activeTextEditor) {
+            if (hideInline && pending.kind !== 'decoration' && pending.editor === window.activeTextEditor) {
                 const hide = hiding = commands.executeCommand('editor.action.inlineSuggest.hide');
                 const release = () => { if (hiding === hide) hiding = undefined; };
                 void hide?.then(release, release);
             }
             if (pending.hover) void commands.executeCommand('editor.action.hideHover');
-            if (!pending.inline) preview.clear(pending.editor);
+            if (pending.kind === 'decoration') preview.clear(pending.editor);
             pending = undefined;
         }
         setContext('pending', false);
+        setContext('nativeEdit', false);
         setContext('inline', false);
         setContext('canTab', false);
         refreshInline();
@@ -223,7 +226,12 @@ export function activate(context: vs.ExtensionContext) {
         const edit = queue[0];
         if (!edit || !eligible(editor) || editor !== window.activeTextEditor) return;
         const inline = edit.start === edit.end && edit.start === doc.offsetAt(editor.selection.active);
-        pending = { editor, version: doc.version, queue, inline, trace };
+        let kind: Pending['kind'] = 'ghost';
+        if (!inline) {
+            const enabled = workspace.getConfiguration('editor', doc).get('inlineSuggest.enabled', true);
+            kind = canUseInlineEdits && enabled ? 'edit' : 'decoration';
+        }
+        pending = { editor, version: doc.version, queue, kind, trace };
         trace?.presented();
         if (inline) {
             setContext('inline', true);
@@ -241,6 +249,14 @@ export function activate(context: vs.ExtensionContext) {
         const prefix = doc.getText().slice(0, doc.offsetAt(pos));
         const canTab = p.armed || !!prefix.slice(prefix.lastIndexOf('\n') + 1).trim();
         setContext('canTab', !!canTab);
+        if (p.kind === 'edit') {
+            // VS Code's inlineEditIsVisible also covers edits from other providers.
+            p.shown = undefined;
+            setContext('pending', false);
+            setContext('nativeEdit', true);
+            triggerInline(p);
+            return;
+        }
         setContext('pending', true);
         if (preview.show(editor, edit, !!canTab) && p.armed && !p.hover) {
             p.hover = true;
@@ -250,7 +266,7 @@ export function activate(context: vs.ExtensionContext) {
 
     async function accept() {
         const p = pending;
-        if (!p || p.inline || p.applying) return;
+        if (!p || p.kind === 'ghost' || p.applying || (p.kind === 'edit' && !p.shown)) return;
         const { editor, queue } = p;
         const doc = editor.document;
         if (window.activeTextEditor !== editor || doc.version !== p.version || !eligible(editor)) return clear();
@@ -371,7 +387,7 @@ export function activate(context: vs.ExtensionContext) {
     function normalizedChange(p: Pending | undefined, change: vs.TextDocumentContentChangeEvent) {
         // Native Tab can replay part or all of a typed prefix instead of inserting only the tail.
         const { rangeLength, rangeOffset, text } = change;
-        if (!p?.inline || !p.prefix || !rangeLength || rangeLength > p.prefix.length ||
+        if (p?.kind !== 'ghost' || !p.prefix || !rangeLength || rangeLength > p.prefix.length ||
             rangeOffset + rangeLength !== p.queue[0].start || text.length <= rangeLength ||
             !text.startsWith(p.prefix.slice(-rangeLength))) return change;
         return { rangeOffset: rangeOffset + rangeLength, rangeLength: 0, text: text.slice(rangeLength) };
@@ -387,7 +403,7 @@ export function activate(context: vs.ExtensionContext) {
         if (batch && p && edit && !event.reason && event.contentChanges.length === 1 &&
             p.editor === editor && event.document.version === p.version + 1 &&
             change.rangeOffset === edit.start && change.rangeLength === edit.end - edit.start) {
-            const partial = p.inline && change.text.length > 0 && change.text.length < edit.text.length &&
+            const partial = p.kind === 'ghost' && change.text.length > 0 && change.text.length < edit.text.length &&
                 edit.text.startsWith(change.text);
             if (partial || change.text === edit.text) {
                 batch.version = event.document.version;
@@ -423,7 +439,7 @@ export function activate(context: vs.ExtensionContext) {
                 return;
             }
         }
-        clear(false, 'document-changed');
+        clear(p?.kind === 'edit', 'document-changed');
         if (!editorEnabled() || blocked) return;
         if (event.reason || event.contentChanges.length !== 1) {
             log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
@@ -467,7 +483,7 @@ export function activate(context: vs.ExtensionContext) {
         // Consecutive document events can precede the final caret event for typing.
         if (event.kind === undefined && active.settling?.from === editor.document.offsetAt(editor.selection.active)) return;
         const at = editor.document.offsetAt(editor.selection.active);
-        if (pending && !pending.inline && pending.version === editor.document.version &&
+        if (pending && pending.kind !== 'ghost' && pending.version === editor.document.version &&
             at === pending.queue[0].start) {
             active.anchor = at;
             pending.armed = true;
@@ -477,20 +493,40 @@ export function activate(context: vs.ExtensionContext) {
         clear(true, 'selection-changed');
     }
 
-    const inlineTraces = new WeakMap<vs.InlineCompletionItem, Trace>();
+    const inlineOwners = new WeakMap<vs.InlineCompletionItem, { owner: Pending; anchor: number }>();
     const inlineProvider: vs.InlineCompletionItemProvider = {
-        ...(hasApi(context, 'inlineCompletionsAdditions') ? {
+        ...(canUseInlineEdits ? {
             handleDidShowCompletionItem(item: vs.InlineCompletionItem) {
-                inlineTraces.get(item)?.event('inline-shown');
+                const entry = inlineOwners.get(item);
+                if (!entry) return;
+                const { owner, anchor } = entry;
+                owner.trace?.event('inline-shown');
+                if (owner.kind === 'edit' && owner === pending && active?.anchor === anchor &&
+                    owner.editor === window.activeTextEditor && owner.version === owner.editor.document.version) {
+                    owner.shown = item;
+                    setContext('pending', true);
+                }
+            },
+            handleEndOfLifetime(item: vs.InlineCompletionItem) {
+                inlineOwners.delete(item);
+                if (pending?.shown === item) {
+                    pending.shown = undefined;
+                    setContext('pending', false);
+                }
             }
         } : {}),
         provideInlineCompletionItems(doc, pos) {
             const p = pending;
-            if (!p?.inline || p.editor !== window.activeTextEditor || doc !== p.editor.document ||
-                doc.version !== p.version || doc.offsetAt(pos) !== p.queue[0].start) return [];
+            if (!p || p.kind === 'decoration' || p.editor !== window.activeTextEditor || doc !== p.editor.document ||
+                doc.version !== p.version || !active || doc.offsetAt(pos) !== active.anchor) return [];
+            const edit = p.queue[0];
+            const range = p.kind === 'ghost' ? new vs.Range(pos, pos)
+                : new vs.Range(doc.positionAt(edit.start), doc.positionAt(edit.end));
+            const item: vs.InlineCompletionItem & { isInlineEdit?: boolean } =
+                new vs.InlineCompletionItem(edit.text, range);
+            if (p.kind === 'edit') item.isInlineEdit = true;
             p.trace?.event('inline-provided');
-            const item = new vs.InlineCompletionItem(p.queue[0].text, new vs.Range(pos, pos));
-            if (p.trace) inlineTraces.set(item, p.trace);
+            inlineOwners.set(item, { owner: p, anchor: active.anchor });
             return [item];
         }
     };
@@ -498,10 +534,9 @@ export function activate(context: vs.ExtensionContext) {
         metadata: { groupId: string; displayName: string; excludes: string[] }) => vs.Disposable;
     let inline: vs.Disposable | undefined;
     let excludedFolder: string | undefined;
-    let canExclude = hasApi(context, 'inlineCompletionsAdditions');
 
     function refreshInline() {
-        const root = editorEnabled() && !blocked && canExclude && config().get('excludeCopilot', true)
+        const root = editorEnabled() && !blocked && canUseInlineEdits && config().get('excludeCopilot', true)
             ? folder(window.activeTextEditor) : undefined;
         if (inline && root === excludedFolder) return;
         inline?.dispose();
@@ -514,7 +549,7 @@ export function activate(context: vs.ExtensionContext) {
                         excludes: ['completions', 'nes', 'github.copilot'] });
                 return;
             } catch {
-                canExclude = false;
+                canUseInlineEdits = false;
                 excludedFolder = undefined;
                 void window.showWarningMessage(vs.l10n.t('Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.'));
             }

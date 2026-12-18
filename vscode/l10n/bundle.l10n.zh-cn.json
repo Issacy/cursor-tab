@@ -1,7 +1,7 @@
 {
   "The configuration is saved. Choose Quit VS Code to close all windows, then start VS Code again. Reload Window is not enough.": "配置已保存。选择「退出 VS Code」关闭所有窗口，然后手动重新启动 VS Code。仅重新加载窗口无法使配置生效。",
   "Backup: {0}": "备份文件位于 {0}",
-  "Enable Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}": "授权后可以排除 Copilot 补全，也可以单独开启终端补全。终端补全默认关闭。跳过授权仍可使用编辑器补全。\n\n选择「启用」后，插件会备份 {0}，只修改其中的 Cursor Tab 授权项。完全退出并重新启动 VS Code 后生效。\n\n待授权的 API 为 {1}",
+  "Enable native edit previews, Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}": "授权后可以在编辑器内预览修改、排除 Copilot 补全，也可以单独开启终端补全。终端补全默认关闭。跳过授权仍可使用编辑器补全。\n\n选择「启用」后，插件会备份 {0}，只修改其中的 Cursor Tab 授权项。完全退出并重新启动 VS Code 后生效。\n\n待授权的 API 为 {1}",
   "Cursor Tab: Could not verify or update this installation. You can fully quit VS Code and launch it with --enable-proposed-api=issacy.cursor-tab instead.": "Cursor Tab 无法验证或更新当前安装的 VS Code。请完全退出后尝试用 code --enable-proposed-api=issacy.cursor-tab 启动。",
   "Quit VS Code": "退出 VS Code",
   "Later": "稍后",
@@ -61,5 +61,7 @@
   "Replace": "替换",
   "Apply": "应用",
   "Column {0}": "第 {0} 列",
-  "Line {0}": "第 {0} 行"
+  "Line {0}": "第 {0} 行",
+  "Before": "修改前",
+  "After": "修改后"
 }

@@ -49,7 +49,7 @@ export function registerProposals(context: vs.ExtensionContext) {
             }
             const result = await vs.window.showWarningMessage(vs.l10n.t('Enable proposed APIs for Cursor Tab?'), {
                 modal: true,
-                detail: vs.l10n.t('Enable Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}', plan.path, missing.join(', '))
+                detail: vs.l10n.t('Enable native edit previews, Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}', plan.path, missing.join(', '))
             }, vs.l10n.t('Enable'), vs.l10n.t('Later'), vs.l10n.t("Don't Ask Again"));
             if (result === vs.l10n.t("Don't Ask Again")) {
                 await settings().update('remindProposedApi', false, vs.ConfigurationTarget.Global);

@@ -8,7 +8,7 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Try it
 
-1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.14.vsix` from a local build.
+1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.15.vsix` from a local build.
 2. Open a code file in a trusted local folder. Run **Cursor Tab: Sign In via Browser** and approve the login. You can cancel it in VS Code.
 3. Click the status bar arrow labeled **Off** or run **Cursor Tab: Toggle Global Editor Suggestions**. Review the data notice. One confirmation enables suggestions across all trusted local projects, including future projects. The choice persists after restarts and updates. Turn it off with the same command.
 4. Type and pause for 350 ms or run **Cursor Tab: Request Suggestion**. For easier testing, turn on VS Code inline suggestions and pause other completion providers.
@@ -16,9 +16,9 @@ Unofficial Cursor Tab integration for multiple IDEs.
 | Suggestion | Action |
 | --- | --- |
 | Fill in the middle (FIM) | Tab accepts the ghost text. Typing a matching prefix or accepting a word or line keeps the remaining text and subsequent suggestions. |
-| Next edit suggestion (NES) | Follow the direction and line number beside your code. Tab jumps to the marker, then Tab applies the edit. You can also move directly to the target. |
+| Next edit suggestion (NES) | Tab jumps to the marker, then Tab applies the edit. You can also move directly to the target. |
 | Indentation | Tab indents in leading whitespace. Use Ctrl+Alt+] (Cmd+Alt+] on macOS) to jump to or accept an NES there. An explicit jump arms Tab at the target. |
-| Review | Hover over the edit to see removed and added lines. Jumping to a long or multiline edit opens that comparison. Each accepted edit can be undone separately. |
+| Review | With `inlineCompletionsAdditions` and inline suggestions enabled, VS Code previews changes directly in the editor. Otherwise, hover over the edit or jump to a long or multiline edit to compare the original and proposed code. Highlighting depends on the file language and theme. Each accepted edit can be undone separately. |
 | Dismiss | Escape cancels pending work, including the typing delay. Native suggestion lists and snippet navigation take priority. You can also run **Cursor Tab: Dismiss Suggestion**. |
 
 A complete edit with an explicit range can appear while later edits are still arriving. Accepting it keeps the request open. Other changes or moving away discard pending suggestions. Deletions and text without a range wait for the full response. Accepted edits stay in the document if the stream fails. Predictions cover the active file. Once you accept the last edit and the stream ends, Cursor Tab immediately sends the updated file for one more prediction (logged as `continuation`). It never prefetches. If the response has no suggestions, it stops.

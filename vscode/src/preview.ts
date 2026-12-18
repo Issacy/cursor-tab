@@ -1,25 +1,30 @@
 import * as vs from 'vscode';
 import type { Edit } from './transport';
 
-function diffLines(text: string, sign: string) {
-    if (!text) return [];
+function lineCount(text: string) {
+    if (!text) return 0;
     const lines = text.split(/\r?\n/);
     if (!lines[lines.length - 1]) lines.pop();
-    return lines.map(line => sign + ' ' + (line || '↵'));
+    return lines.length;
 }
 
-function describe(removed: string, added: string) {
-    const before = diffLines(removed, '-');
-    const after = diffLines(added, '+');
+function describe(removed: string, added: string, languageId: string) {
     const multiline = /[\r\n]/.test(removed + added);
     const action = !added ? vs.l10n.t('Delete') : removed ? vs.l10n.t('Replace') : vs.l10n.t('Insert');
     const hover = new vs.MarkdownString();
     hover.appendText(action + '  ·  Cursor Tab\n');
-    hover.appendCodeblock([...before, ...after].join('\n'), 'diff');
+    if (removed) {
+        hover.appendText('− ' + vs.l10n.t('Before') + '\n');
+        hover.appendCodeblock(removed, languageId);
+    }
+    if (added) {
+        hover.appendText('+ ' + vs.l10n.t('After') + '\n');
+        hover.appendCodeblock(added, languageId);
+    }
     const snippet = added.split(/\r?\n/).find(line => line.trim())?.trim() ?? '';
     const sample = [...snippet.slice(0, 85)].slice(0, 60).join('');
     const brief = sample + (sample.length < snippet.length ? '…' : '');
-    const label = multiline ? '−' + before.length + '  +' + after.length + '  ' + brief :
+    const label = multiline ? '−' + lineCount(removed) + '  +' + lineCount(added) + '  ' + brief :
         !added ? '− ' + action : (removed ? '→ ' : '+ ') + (brief || action);
     return { hover, label, expanded: multiline || sample.length < snippet.length };
 }
@@ -57,7 +62,7 @@ export function createPreview(context: vs.ExtensionContext) {
         const shortcut = process.platform === 'darwin' ? '⌘⌥]' : 'Ctrl+Alt+]';
         const source = doc.getText();
         const old = source.slice(edit.start, edit.end);
-        const { hover, label, expanded } = describe(old, edit.text);
+        const { hover, label, expanded } = describe(old, edit.text, doc.languageId);
         const location = delta === 0 ? vs.l10n.t('Column {0}', start.character + 1)
             : (delta < 0 ? '↑ ' : '↓ ') + Math.abs(delta) + '  ·  ' + vs.l10n.t('Line {0}', start.line + 1);
         const destination = at ? vs.l10n.t('Apply') : location;

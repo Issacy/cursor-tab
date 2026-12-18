@@ -14,7 +14,7 @@ function session(grants, root, messages = {}, initial = {}) {
   const events = new EventEmitter()
   const vscode = {
     MarkdownString:class {appendText(){} appendCodeblock(){}},
-    InlineCompletionItem:class {constructor(text){this.insertText=text}}, Range:class {constructor(start,end){this.start=start;this.end=end}},
+    InlineCompletionItem:class {constructor(text,range){this.insertText=text;this.range=range}}, Range:class {constructor(start,end){this.start=start;this.end=end}},
     l10n:{t:(key,...args)=>(messages[key]??key).replace(/\{(\d+)\}/g,(_,n)=>args[n])},
     env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
     OverviewRulerLane:{Right:4},
@@ -525,6 +525,7 @@ test('complete edits stream before end, accepting early preserves the next predi
   await tick()
   const [first]=s.inlineItems()
   assert.equal(first.insertText,'let')
+  assert.equal(first.isInlineEdit,undefined)
   s.inline.handleDidShowCompletionItem(first)
   s.insert('let')
   await wait(5)
@@ -657,14 +658,15 @@ test('a known conflict retracts a pending replacement before the stream ends',as
   const s=await streamingEditor()
   const editor=s.vscode.window.activeTextEditor
   editor.document.positionAt=offset=>({line:0,character:offset})
-  let visible=false
-  editor.setDecorations=(_,decorations)=>{visible=decorations.length>0}
+  const events=[]
+  s.vscode.commands.executeCommand=async name=>events.push(name)
   pushFrame(s.stream,ranged(1,1,'REPLACE'))
   await tick()
-  assert.ok(visible)
+  assert.equal(s.inlineItems()[0].isInlineEdit,true)
   pushFrame(s.stream,ranged(1,1,'CONFLICT'))
   await tick()
-  assert.equal(visible,false)
+  assert.equal(s.inlineItems().length,0)
+  assert.ok(events.includes('editor.action.inlineSuggest.hide'))
   assert.equal(s.signal.aborted,false)
   pushFrame(s.stream,{},2)
   s.stream.push(null)
@@ -797,6 +799,9 @@ test('Tab and Escape yield to native editor contexts and indentation has a separ
   const keys=require('../package.json').contributes.keybindings
   const tab=keys.find(k=>k.key==='tab')
   assert.match(tab.when,/cursorTab.canTab/)
+  assert.match(tab.when,/!cursorTab.nativeEdit \|\| inlineEditIsVisible/)
+  assert.ok(keys.some(k=>k.key==='tab'&&k.command==='tab'&&k.when.includes('!cursorTab.canTab')&&
+    k.when.includes('cursorTab.nativeEdit')&&k.when.includes('inlineEditIsVisible')))
   assert.match(tab.when,/!inlineSuggestionVisible/)
   assert.ok(keys.some(k=>k.command===tab.command&&k.key!=='tab'&&!k.when.includes('canTab')))
   for(const k of keys){
@@ -853,4 +858,93 @@ test('native Tab may replace a typed prefix with the whole suggestion, only an e
     await s.command('dismiss')
     await s.requestDone
   }
+})
+
+test('native edit uses the target range, stays visible on jump, and never opens a hover',async()=>{
+  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,excludeCopilot:false})
+  const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
+  const position=offset=>({line:0,character:offset,isEqual(other){return other.line===0&&other.character===offset}})
+  doc.positionAt=position
+  doc.offsetAt=pos=>pos.line===0?pos.character:16
+  const events=[]
+  s.vscode.commands.executeCommand=async name=>events.push(name)
+  editor.setDecorations=()=>assert.fail('native edit must not use decorations')
+  const provide=()=>s.inline.provideInlineCompletionItems(doc,editor.selection.active)
+  s.frames=[[0,ranged(1,1,'echo 42\necho 43')],[2,{}]]
+  await s.command('suggest')
+  const [item]=provide()
+  assert.equal(item.isInlineEdit,true)
+  assert.equal(item.range.start.character,0)
+  assert.equal(item.range.end.character,15)
+  assert.equal(item.insertText,'echo 42\necho 43')
+  editor.selection.active=position(0)
+  s.select({textEditor:editor})
+  assert.equal(provide()[0].isInlineEdit,true)
+  assert.ok(!events.includes('editor.action.showHover'))
+  doc.version++
+  assert.deepEqual(provide(),[])
+  await s.command('dismiss')
+  assert.ok(events.includes('editor.action.inlineSuggest.hide'))
+})
+
+test('ungranted or disabled inline edits keep the fallback and highlight both snippets as shell',async()=>{
+  for(const grants of [[],['inlineCompletionsAdditions']]){
+    const s=session(grants,undefined,{}, {'editor.enabled':true,'inlineSuggest.enabled':!grants.length})
+    const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
+    const blocks=[],commands=[]
+    s.vscode.MarkdownString=class {
+      appendText(){}
+      appendCodeblock(text,lang){blocks.push([text,lang])}
+    }
+    doc.positionAt=offset=>({line:0,character:offset})
+    doc.offsetAt=pos=>pos.line===0?pos.character:16
+    s.vscode.commands.executeCommand=async name=>commands.push(name)
+    s.frames=[[0,ranged(1,1,'echo 42\necho 43')],[2,{}]]
+    await s.command('suggest')
+    assert.deepEqual(blocks,[['# secret_source','shellscript'],['echo 42\necho 43','shellscript']])
+    assert.deepEqual(s.inline.provideInlineCompletionItems(doc,editor.selection.active),[])
+    editor.selection.active={line:0,character:0,isEqual:other=>other.line===0&&other.character===0}
+    s.select({textEditor:editor})
+    assert.ok(commands.includes('editor.action.showHover'))
+    await s.command('dismiss')
+    assert.ok(commands.includes('editor.action.hideHover'))
+  }
+})
+
+test('another provider showing an edit cannot arm our pending Tab or accept command',async()=>{
+  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,excludeCopilot:false})
+  const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
+  const pos=editor.selection.active
+  doc.positionAt=()=>pos
+  const keys={}
+  let applied=0
+  editor.edit=async()=>{applied++;return true}
+  s.vscode.commands.executeCommand=async (name,key,value)=>{if(name==='setContext')keys[key]=value}
+  const provide=()=>s.inline.provideInlineCompletionItems(doc,pos)[0]
+  s.frames=[[0,ranged(1,1,'REPLACE')],[2,{}]]
+  await s.command('suggest')
+  const stale=provide()
+  await s.command('suggest')
+  const current=provide()
+  for(const item of [stale, new s.vscode.InlineCompletionItem('OTHER')]){
+    s.inline.handleDidShowCompletionItem(item)
+    assert.equal(keys['cursorTab.pending'],false)
+    await s.command('accept')
+    assert.equal(applied,0)
+  }
+  s.inline.handleDidShowCompletionItem(current)
+  assert.equal(keys['cursorTab.pending'],true)
+  const replacement=provide()
+  s.inline.handleDidShowCompletionItem(replacement)
+  s.inline.handleEndOfLifetime(current)
+  assert.equal(keys['cursorTab.pending'],true)
+  s.inline.handleEndOfLifetime(replacement)
+  s.inline.handleDidShowCompletionItem(replacement)
+  assert.equal(keys['cursorTab.pending'],false)
+  await s.command('accept')
+  assert.equal(applied,0)
+  s.inline.handleDidShowCompletionItem(provide())
+  await s.command('accept')
+  assert.equal(applied,1)
+  await s.command('dismiss')
 })

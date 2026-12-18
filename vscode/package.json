@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -145,18 +145,23 @@
       {
         "key": "tab",
         "command": "cursorTab.accept",
-        "when": "cursorTab.pending && cursorTab.canTab && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus"
+        "when": "cursorTab.pending && cursorTab.canTab && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus && (!cursorTab.nativeEdit || inlineEditIsVisible)"
       },
       {
         "key": "ctrl+alt+]",
         "mac": "cmd+alt+]",
         "command": "cursorTab.accept",
-        "when": "cursorTab.pending && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus"
+        "when": "cursorTab.pending && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus && (!cursorTab.nativeEdit || inlineEditIsVisible)"
+      },
+      {
+        "key": "tab",
+        "command": "tab",
+        "when": "cursorTab.pending && cursorTab.nativeEdit && inlineEditIsVisible && !cursorTab.canTab && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus"
       },
       {
         "key": "escape",
         "command": "cursorTab.dismiss",
-        "when": "cursorTab.active && editorTextFocus && !suggestWidgetVisible && !inSnippetMode && !parameterHintsVisible && !renameInputVisible && !findWidgetVisible && (!inlineSuggestionVisible || cursorTab.inline)"
+        "when": "cursorTab.active && editorTextFocus && !suggestWidgetVisible && !inSnippetMode && !parameterHintsVisible && !renameInputVisible && !findWidgetVisible && (!inlineSuggestionVisible || cursorTab.inline) && (!inlineEditIsVisible || cursorTab.pending)"
       }
     ]
   },

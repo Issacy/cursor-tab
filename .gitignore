@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.superpowers/
+docs/superpowers/
+.idea/
+.vscode/
+node_modules/
+build/
+dist/
+*.log
+*.vsix
+.env
+.env.*
+.DS_Store
+local.properties

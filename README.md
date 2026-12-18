@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Download the VSIX](https://github.com/Issacy/cursor-tab/releases/latest) · [Releases](https://github.com/Issacy/cursor-tab/releases)
 
-An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline completions with Tab, jump to the next edit in the same file, and review changes before applying them. Sign in through your browser with a Cursor account that has Tab access. You don't need the Cursor editor, a proxy, Java or Node.js to use the VSIX.
+An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline completions with Tab, jump to the next edit in the current file or another file, and review changes before applying them. Sign in through your browser with a Cursor account that has Tab access. You don't need the Cursor editor, a proxy, Java or Node.js to use the VSIX.
 
 ![VS Code showing a suggested multiline Bash edit beside the original line](docs/inline-edit.png)
 
@@ -30,10 +30,11 @@ The extension uses an unofficial protocol. A successful login does not guarantee
 | --- | --- |
 | Inline text at the cursor | Press **Tab** to accept it. Type a matching prefix or accept a word or line to keep the remaining suggestion. |
 | A change elsewhere in the file | Press **Tab** to jump to the edit, review it, then **Tab** to apply. If you're already at the edit, one press applies it. |
+| A hint such as `Tab → lib/callee.ts:42` | Press the indicated shortcut to focus the file at the first non-whitespace character on that line. Review the new suggestion before accepting it. |
 | An edit while the cursor is in leading whitespace | **Tab** still indents. Press **Ctrl+Alt+]** (**Cmd+Alt+]** on macOS) to jump to or apply the edit. |
 | An unwanted suggestion | Press **Esc** to dismiss it or cancel a pending request. Undo each accepted edit separately. Suggestion lists and snippet navigation take priority. |
 
-A response can contain several edits. You can accept the first complete edit while others are still arriving. After you accept the last edit and the response finishes, the extension immediately requests one more prediction using the updated file. It stops if there is no suggestion. Moving away or typing something different discards pending edits.
+A response can contain several edits. You can accept the first complete edit while others are still arriving. A cross-file hint can appear on its own or after the last edit. The extension checks the target in the background, reuses visible splits and only changes focus on acceptance. If Cursor explicitly requests a follow-up after an accepted edit, a visible target can start its prediction before you jump. Otherwise the target request starts on arrival. Without a jump, the last accepted edit triggers a prediction in the updated file. It stops if there is no suggestion. Moving away or typing something different discards pending edits.
 
 Run **Cursor Tab: Options** to toggle editor suggestions, terminal suggestions, Copilot exclusion, API reminders or debug logging. Commands and menus support English and Simplified Chinese.
 
@@ -72,7 +73,7 @@ Run **Cursor Tab: Toggle Debug Logging** or select **Debug logging** in **Cursor
 
 The opening `env` lines show versions, workspace trust, sign-in state, editor settings and terminal registration. If terminal suggestions only appear on demand, check `providerRegistered`, `suggest`, `quickSuggestions` and `suggestOnTriggerCharacters`. A `terminal-suggestion` result confirms a handoff to VS Code. The extension cannot observe whether the terminal menu appeared. For `terminal-filtered`, check `reason` for issues such as `multiline` or `replacement`.
 
-Each request has a local number, trigger, elapsed milliseconds, HTTP status when available, frame counts, candidates and edits. `no-frames` means only the stream ending arrived. `cursor-only` indicates a cursor target without an edit. `no-text` indicates other frames without text. `empty-text` and `unchanged` indicate no applicable change. For failures check `stage`. An `inline` result means an inline suggestion was requested from VS Code. Display still depends on the editor.
+Each request has a local number, trigger, elapsed milliseconds, HTTP status when available, frame counts, candidates and edits. `no-frames` means only the stream ending arrived. `cursor-only` indicates a cursor target without an edit. Look for `jump-ready`, `jump-accepted` or `jump-skipped` and the related `jump` request. `no-text` indicates other frames without text. `empty-text` and `unchanged` indicate no applicable change. For failures check `stage`. An `inline` result means an inline suggestion was requested from VS Code. Display still depends on the editor.
 
 The editor and terminal share an HTTP/2 connection for the same account in one window. It closes after 30 seconds idle. `connection=new` or `connection=reused` identifies the session used for a request. `headersMs`, `firstEditMs`, `firstPresentMs` and `ms` measure elapsed time from request start to the response headers, first complete candidate with a text field, first preview request and completion of processing. These times exclude the editor debounce. `firstShownMs` comes from the optional inline display callback and may arrive after the result line. A dash means no measurement was available.
 

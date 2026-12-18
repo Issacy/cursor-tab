@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",

@@ -11,6 +11,7 @@ type View = {
 };
 type Policy = {
     enableRvfTracking?: boolean;
+    isFusedCursorPredictionModel?: boolean;
     shouldFetchRvfText?: boolean;
     excludeRecentlyViewedFilesPatterns?: string[];
     useWhitespaceDiffHistory?: boolean;
@@ -141,6 +142,10 @@ export class EditorContext {
         } finally {
             if (controller === this.pending) this.pending = undefined;
         }
+    }
+
+    get fusedCursorPrediction() {
+        return this.policy?.isFusedCursorPredictionModel === true;
     }
 
     private allowedView(path: string) {

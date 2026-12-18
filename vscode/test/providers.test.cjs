@@ -15,6 +15,10 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
   const vscode = {
     version:'1.151.0',InlineCompletionEndOfLifeReasonKind:{Accepted:0,Rejected:1,Ignored:2},
     ProgressLocation:{Notification:1},DiagnosticSeverity:{Error:0},
+    Position:class {constructor(line,character){this.line=line;this.character=character}
+      isEqual(other){return this.line===other.line&&this.character===other.character}},
+    Selection:class {constructor(anchor,active){this.anchor=anchor;this.active=active;this.isEmpty=anchor.isEqual(active)}},
+    TextEditorRevealType:{InCenterIfOutsideViewport:2},
     EventEmitter:class {
       bus=new EventEmitter()
       event=fn=>{this.bus.on('change',fn);return {dispose:()=>this.bus.off('change',fn)}}
@@ -672,6 +676,267 @@ test('editor context never waits for CppConfig and ignores late responses after 
   await tick()
   await s.command('suggest')
   assert.deepEqual(s.payloads[1].additionalFiles,[])
+})
+
+const target=(path='lib/callee.ts',line=2,early=false)=>[0,{cursorPredictionTarget:{
+  relativePath:path,lineNumberOneIndexed:line,shouldRetriggerCpp:early
+}}]
+async function crossSession({split=false,policy={}}={}){
+  const s=await contextSession(policy)
+  const vs=s.vscode
+  const root={scheme:'vscode-remote',authority:'ssh-remote+dev',path:'/repo',toString:()=>'vscode-remote://ssh-remote+dev/repo'}
+  const folder={uri:root,name:'repo'}
+  const uri=path=>({...root,path,toString:()=>root.toString()+path.slice(5)})
+  vs.workspace.workspaceFolders=[folder]
+  vs.workspace.getWorkspaceFolder=()=>folder
+  vs.workspace.asRelativePath=u=>u.path.slice(6)
+  vs.Uri.joinPath=(base,...parts)=>uri(base.path+'/'+parts.join('/'))
+  const make=(name,text,column)=>{
+    const e=contextEditor(s,name,text)
+    e.viewColumn=column
+    e.document.uri=uri('/repo/'+name)
+    e.decorations=new Map()
+    e.setDecorations=(type,rows)=>e.decorations.set(type,rows)
+    e.marks=()=>[...e.decorations.values()].flat()
+    e.revealRange=range=>{s.revealed=range}
+    const at=e.selection.active
+    e.document.lineAt=(lineAt=>i=>{
+      const line=lineAt(i)
+      return {...line,firstNonWhitespaceCharacterIndex:line.text.length-line.text.trimStart().length,
+        isEmptyOrWhitespace:!line.text.trim()}
+    })(e.document.lineAt)
+    e.document.positionAt=offset=>{
+      const lines=e.document.getText().slice(0,offset).split('\n')
+      return {...at,line:lines.length-1,character:lines.at(-1).length,
+        isEqual(other){return this.line===other.line&&this.character===other.character}}
+    }
+    return e
+  }
+  s.source=make('main.ts','call',1)
+  s.dest=make('lib/callee.ts','head\n  call()',2)
+  s.source.selection.active=s.source.document.positionAt(4)
+  s.focus(s.source,...(split?[s.dest]:[]))
+  vs.workspace.textDocuments=vs.window.visibleTextEditors.map(e=>e.document)
+  s.opens=[]
+  vs.workspace.openTextDocument=async u=>{
+    s.opens.push(u)
+    if(u.toString()!==s.dest.document.uri.toString())throw Error('missing')
+    vs.workspace.textDocuments.push(s.dest.document)
+    s.open(s.dest.document)
+    return s.dest.document
+  }
+  s.shows=[]
+  vs.window.showTextDocument=async(doc,opts)=>{
+    assert.equal(doc,s.dest.document)
+    s.shows.push(opts)
+    vs.window.activeTextEditor=undefined
+    s.activateEditor(undefined)
+    s.focus(s.dest,s.source)
+    return s.dest
+  }
+  s.keys={}
+  vs.commands.executeCommand=(cmd,k,v)=>{if(cmd==='setContext')s.keys[k]=v}
+  s.ask=async(...frames)=>{s.frames=[...frames,[2,{}]];await s.command('suggest');await tick()}
+  await s.command('toggleLog')
+  return s
+}
+
+test('cross-file target-only response offers a hint, jumps via Tab and requests one edit in the destination',async()=>{
+  const s=await crossSession()
+  await s.ask(target())
+  assert.equal(s.keys['cursorTab.pending'],true)
+  assert.equal(s.keys['cursorTab.canTab'],true)
+  assert.equal(s.shows.length,0)
+  assert.match(JSON.stringify(s.source.marks()),/callee\.ts.*2/)
+  assert.equal(s.opens[0].authority,'ssh-remote+dev')
+  s.frames=[[0,{text:'extra'}],[2,{}]]
+  await s.command('accept')
+  await tick()
+  assert.equal(s.shows.length,1)
+  assert.equal(s.source.marks().length,0)
+  assert.equal(s.dest.document.getText(),'head\n  call()')
+  assert.equal(s.revealed.start.line,1)
+  assert.equal(s.revealed.start.character,2)
+  assert.equal(s.payloads.length,2)
+  assert.equal(s.payloads[1].currentFile.relativeWorkspacePath,'lib/callee.ts')
+  assert.deepEqual(s.payloads[1].currentFile.cursorPosition,{line:1,column:2})
+  assert.equal(s.payloads[1].cppIntentInfo.source,'cursor_prediction')
+  assert.equal(s.inline.provideInlineCompletionItems(s.dest.document,s.dest.selection.active)[0].insertText,'extra')
+  assert.doesNotMatch(s.output.join(' '),/callee|main\.ts|ssh-remote|call\(\)/)
+})
+
+test('cross-file visible target follows accepted edits, reuses the split and does not double request',async()=>{
+  const s=await crossSession({split:true})
+  await s.ask([0,{text:'s'}],target('lib/callee.ts',2,true))
+  assert.equal(s.source.marks().length,0)
+  assert.equal(s.payloads.length,1)
+  s.frames=[[0,{text:'new'}],[2,{}]]
+  s.source.replace(4,0,'s')
+  s.select({textEditor:s.source})
+  await tick()
+  assert.equal(s.keys['cursorTab.pending'],true)
+  assert.ok(s.dest.marks().length)
+  assert.equal(s.shows.length,0)
+  assert.equal(s.payloads[1].currentFile.relativeWorkspacePath,'lib/callee.ts')
+  await s.command('accept')
+  await tick()
+  assert.equal(s.opens.length,0)
+  assert.equal(s.shows[0].viewColumn,2)
+  assert.equal(s.payloads.length,2)
+  assert.equal(s.inline.provideInlineCompletionItems(s.dest.document,s.dest.selection.active)[0].insertText,'new')
+})
+
+test('cross-file jumps are withdrawn on dismiss and destination changes',async()=>{
+  const s=await crossSession({split:true})
+  await s.ask(target())
+  assert.ok(s.dest.marks().length)
+  await s.command('dismiss')
+  assert.equal(s.dest.marks().length,0)
+  await s.command('accept')
+  assert.equal(s.shows.length,0)
+  await s.ask(target())
+  s.dest.replace(0,4,'other')
+  await s.command('accept')
+  assert.equal(s.shows.length,0)
+  assert.equal(s.source.marks().length,0)
+})
+
+test('cross-file delayed stream target wins over continuation after an early acceptance',async()=>{
+  const s=await crossSession()
+  s.deferred=true
+  const done=s.command('suggest')
+  await tick()
+  const stream=s.stream
+  pushFrame(stream,ranged(1,1,'calls'))
+  await tick()
+  s.source.replace(4,0,'s')
+  s.select({textEditor:s.source})
+  pushFrame(stream,target()[1])
+  assert.equal(s.shows.length,0)
+  pushFrame(stream,{},2)
+  stream.push(null)
+  await done
+  await tick()
+  assert.equal(s.payloads.length,1)
+  assert.ok(s.source.marks().length)
+  s.deferred=false
+  s.frames=[target('main.ts',1),[2,{}]]
+  await s.command('accept')
+  await tick()
+  assert.equal(s.payloads.length,2)
+  assert.equal(s.dest.marks().length,0)
+  assert.equal(s.keys['cursorTab.pending'],false)
+})
+
+test('cross-file late opens cannot resurrect a dismissed hint or a stale session',async()=>{
+  for(const action of ['dismiss','signOut']){
+    const s=await crossSession()
+    let release
+    s.vscode.workspace.openTextDocument=()=>new Promise(resolve=>{release=resolve})
+    await s.ask(target())
+    await s.command(action)
+    release(s.dest.document)
+    await tick()
+    assert.equal(s.source.marks().length,0)
+    await s.command('accept')
+    assert.equal(s.shows.length,0)
+  }
+})
+
+test('cross-file skips invalid, local, excluded and missing targets, keeps continuation',async()=>{
+  const s=await crossSession()
+  for(const frame of [target('../outside'),target('command:foo'),target('main.ts',1),target('lib/callee.ts',0),
+    target('lib/callee.ts',1.5),target('lib/callee.ts',30),target('missing.ts')]){
+    await s.ask(frame)
+    assert.equal(s.source.marks().length,0)
+    await s.command('accept')
+  }
+  assert.equal(s.shows.length,0)
+  assert.equal(s.opens.some(u=>u.path.includes('outside')||u.path.includes('command:')),false)
+  await s.vscode.workspace.getConfiguration().update('editor.excludeGlobs',['**/callee.ts'])
+  await s.ask([0,{text:'s'}],target())
+  const before=s.sent.length
+  s.frames=[[2,{}]]
+  s.source.replace(4,0,'s')
+  s.select({textEditor:s.source})
+  await tick()
+  assert.equal(s.sent.length,before+1)
+  assert.equal(s.sent.at(-1).relativeWorkspacePath,'main.ts')
+  assert.equal(s.source.marks().length,0)
+})
+
+test('cross-file accepts a non-edit target after unchanged text, suppresses repeated dismissals until an edit',async()=>{
+  const s=await crossSession()
+  for(let i=0;i<2;i++){
+    await s.ask([0,ranged(1,1,'call')],target())
+    assert.ok(s.source.marks().length)
+    await s.command('dismiss')
+  }
+  await s.ask(target())
+  assert.equal(s.source.marks().length,0)
+  s.source.replace(4,0,'s')
+  await s.ask(target())
+  assert.ok(s.source.marks().length)
+  await s.command('dismiss')
+})
+
+test('cross-file pretrigger is cancelled by Escape and survives a valid Tab mid-stream',async()=>{
+  for(const cancel of [true,false]){
+    const s=await crossSession({split:true})
+    await s.ask([0,{text:'s'}],target('lib/callee.ts',2,true))
+    s.deferred=true
+    s.source.replace(4,0,'s')
+    s.select({textEditor:s.source})
+    await tick()
+    assert.equal(s.sent.length,2)
+    const stream=s.stream
+    if(cancel){
+      await s.command('dismiss')
+      assert.ok(s.signal.aborted)
+      assert.equal(s.shows.length,0)
+      continue
+    }
+    await s.command('accept')
+    pushFrame(stream,{text:'rename'})
+    pushFrame(stream,{},2)
+    stream.push(null)
+    await tick()
+    assert.equal(s.sent.length,2)
+    assert.equal(s.inline.provideInlineCompletionItems(s.dest.document,s.dest.selection.active)[0].insertText,'rename')
+  }
+})
+
+test('cross-file user activity during editor activation supersedes the predicted caret',async()=>{
+  for(const action of ['click','source-edit','other-editor']){
+    const s=await crossSession({split:true})
+    await s.ask(target())
+    let finish
+    s.vscode.window.showTextDocument=async()=>{
+      s.focus(s.dest,s.source)
+      await new Promise(resolve=>{finish=resolve})
+      return s.dest
+    }
+    const opening=s.command('accept')
+    await tick()
+    if(action==='click')s.select({textEditor:s.dest,kind:2})
+    else if(action==='source-edit')s.source.replace(0,4,'different')
+    else s.focus(contextEditor(s,'else.ts','more'))
+    finish()
+    await opening
+    assert.equal(s.dest.selection.active.line,0)
+    assert.equal(s.payloads.length,1)
+    assert.equal(s.keys['cursorTab.pending'],false)
+  }
+})
+
+test('cross-file absolute paths prefer the current remote when paths collide',async()=>{
+  const s=await crossSession({split:true})
+  const other=contextEditor(s,'lib/callee.ts','other\nremote')
+  other.document.uri={...s.dest.document.uri,authority:'other',toString:()=>'vscode-remote://other/repo/lib/callee.ts'}
+  s.vscode.workspace.textDocuments.unshift(other.document)
+  await s.ask(target('/repo/lib/callee.ts'))
+  assert.ok(s.dest.marks().length)
+  await s.command('dismiss')
 })
 
 test('editor debounce follows the live setting and only delays typing',async t=>{

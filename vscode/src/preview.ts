@@ -1,4 +1,5 @@
 import * as vs from 'vscode';
+import type { Destination } from './navigation';
 import type { Edit } from './transport';
 
 function lineCount(text: string) {
@@ -87,5 +88,19 @@ export function createPreview(context: vs.ExtensionContext) {
         return expanded && at;
     }
 
-    return { show, clear };
+    function jump(editor: vs.TextEditor, dest: Destination, contentText: string) {
+        const tail = editor.document.lineAt(editor.selection.active.line).range.end;
+        editor.setDecorations(hint, [{
+            range: new vs.Range(tail, tail),
+            renderOptions: { after: { contentText } }
+        }]);
+        const marker = new vs.Range(dest.position, dest.position);
+        dest.visible?.setDecorations(gutter, [marker]);
+        return () => {
+            editor.setDecorations(hint, []);
+            dest.visible?.setDecorations(gutter, []);
+        };
+    }
+
+    return { show, clear, jump };
 }

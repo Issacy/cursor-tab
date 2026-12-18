@@ -4,7 +4,7 @@ export type DecodeIssue = 'missing-text' | 'candidate-limit' | 'size-limit' | 'a
     | 'invalid-json' | 'frame-shape' | 'flag-type' | 'server-error' | 'nested-edit' | 'missing-range'
     | 'duplicate-range' | 'range-type' | 'text-type' | 'truncated-frame' | 'unclosed-edit' | 'missing-end';
 
-export type EditorOrigin = 'auto' | 'manual' | 'continuation';
+export type EditorOrigin = 'auto' | 'manual' | 'continuation' | 'jump';
 export type InputTime = { at: number; generation: number };
 type Origin = EditorOrigin | 'terminal';
 type Outcome = 'cancelled' | 'stale' | 'timeout' | 'denied' | 'failed' | 'inline' | 'next-edit'
@@ -16,7 +16,7 @@ const causes = ['document-changed', 'selection-changed', 'editor-changed', 'dism
     'superseded', 'sign-out', 'reset', 'credentials-changed', 'terminal-changed', 'provider-disabled',
     'token-cancelled', 'retracted', 'apply-failed', 'failed', 'workspace-changed'] as const;
 export type CancelCause = typeof causes[number];
-type Action = 'inline-triggered' | 'inline-provided' | 'inline-shown' | 'inline-ended' | 'jump' | 'next-queued'
+type Action = 'jump-ready' | 'jump-skipped' | 'jump-accepted' | 'inline-triggered' | 'inline-provided' | 'inline-shown' | 'inline-ended' | 'jump' | 'next-queued'
     | 'edit-matched' | 'prefix-matched' | 'accepted' | 'dismissed' | 'cancelled';
 type EndReason = 'dismiss-command' | 'rejected' | 'ignored' | 'unknown' | 'replaced' | 'typing';
 const networkCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN',

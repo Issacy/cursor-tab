@@ -1,5 +1,6 @@
 import { Minimatch } from 'minimatch';
 import { createPreview } from './preview';
+import { resolveDestination, RejectedJumps, type Destination } from './navigation';
 import { EditorContext } from './context';
 import { Connections } from './connections';
 import { registerLogging, type CancelCause, type EditorOrigin, type InputTime, type Trace } from './logging';
@@ -8,7 +9,7 @@ import { hasApi, registerProposals } from './proposals';
 import { registerTerminal } from './terminal';
 import { showOptions } from './options';
 import { login } from './auth';
-import { Edit, HttpFailure, InvalidResponse, predict, TabDenied } from './transport';
+import { type CursorTarget, Edit, HttpFailure, InvalidResponse, predict, TabDenied } from './transport';
 
 const secret = 'cursorTab.accessToken';
 type Debounce = {
@@ -20,6 +21,9 @@ type Debounce = {
     anchor?: number;
 };
 type Batch = {
+    target?: CursorTarget;
+    jump?: { dest: Destination; hide(): void; opening?: boolean };
+    early?: Batch;
     replacedStart?: number;
     settling?: { from: number; resume: () => void };
     controller: AbortController;
@@ -52,6 +56,7 @@ export function activate(context: vs.ExtensionContext) {
     const status = window.createStatusBarItem(vs.StatusBarAlignment.Right, 15);
     status.name = 'Cursor Tab';
     const preview = createPreview(context);
+    const rejected = new RejectedJumps();
     let canUseInlineEdits = hasApi(context, 'inlineCompletionsAdditions');
     const log = registerLogging(context, () => ({
         auth: loginState, editor: editorEnabled(), inlineEdits: canUseInlineEdits,
@@ -173,6 +178,14 @@ export function activate(context: vs.ExtensionContext) {
         if (debounce) cancelWait(debounce, cause);
         if (active?.done && !pending && active.settling) active.trace?.event('cancelled', active.accepted, cause);
         debounce = undefined;
+        if (active?.jump) {
+            if (cause === 'dismissed' && !active.jump.opening) rejected.dismiss(active.jump.dest);
+            if (!active.jump.opening) active.jump.hide();
+            active.trace?.event('dismissed', active.accepted + 1, cause);
+        }
+        if (cause === 'workspace-changed' || cause === 'credentials-changed' || cause === 'sign-out' ||
+            cause === 'settings-changed') rejected.clear();
+        active?.early?.controller.abort(cause);
         active?.controller.abort(cause);
         active = undefined;
         setContext('active', false);
@@ -296,8 +309,77 @@ export function activate(context: vs.ExtensionContext) {
         if (!signal.aborted && choice === vs.l10n.t('Enable')) await setEnabled(true);
     }
 
-    function showNext(batch: Batch) {
-        if (active !== batch || pending || batch.settling) return;
+    async function offerJump(batch: Batch, target: CursorTarget) {
+        const { editor, trace, accepted } = batch;
+        const dest = await resolveDestination(editor.document, target, batch.controller.signal).catch(() => undefined);
+        if (active !== batch) return;
+        if (!dest || documentSkipReason(dest.document, true) || rejected.has(dest)) {
+            trace?.event('jump-skipped', accepted + 1);
+            return showNext(batch);
+        }
+        if (window.activeTextEditor !== editor || editor.document.version !== batch.version ||
+            !atAnchor(batch) || !eligible(editor)) return clear(true, 'editor-changed');
+        const canTab = editorContext.fusedCursorPrediction || !editor.document.lineAt(editor.selection.active.line).isEmptyOrWhitespace;
+        const shortcut = canTab ? 'Tab' : process.platform === 'darwin' ? '⌘⌥]' : 'Ctrl+Alt+]';
+        const label = vs.l10n.t('{0} → {1}', shortcut, dest.label);
+        const hide = preview.jump(editor, dest, label);
+        batch.jump = { dest, hide };
+        trace?.event('jump-ready', accepted + 1);
+        setContext('pending', true);
+        setContext('canTab', canTab);
+        update(label);
+        if (accepted && target.shouldRetriggerCpp && dest.visible) {
+            void request(dest.visible, 'jump', trace, undefined, { owner: batch, position: dest.position });
+        }
+    }
+
+    async function acceptJump(batch: Batch) {
+        const jump = batch.jump;
+        if (!jump || jump.opening) return;
+        const { dest } = jump;
+        const { document, position, version } = dest;
+        if (window.activeTextEditor !== batch.editor || batch.editor.document.version !== batch.version ||
+            !atAnchor(batch) || !eligible(batch.editor) || document.version !== version ||
+            documentSkipReason(document, true)) return clear(true, 'editor-changed');
+
+        jump.opening = true;
+        jump.hide();
+        setContext('pending', false);
+        setContext('canTab', false);
+        const range = new vs.Range(position, position);
+        try {
+            const visible = window.visibleTextEditors.find(e => e.document === document);
+            const editor = await window.showTextDocument(document, {
+                viewColumn: visible?.viewColumn ?? batch.editor.viewColumn, preserveFocus: false, selection: range
+            });
+            if (active !== batch) return;
+            if (editor !== window.activeTextEditor || editor.document !== document ||
+                batch.editor.document.version !== batch.version || document.version !== version ||
+                documentSkipReason(document, true)) return clear(false, 'editor-changed');
+            if (!editor.selection.isEmpty || !editor.selection.active.isEqual(position) || editor.selections.length !== 1) {
+                editor.selection = new vs.Selection(position, position);
+            }
+            editor.revealRange(range, vs.TextEditorRevealType.InCenterIfOutsideViewport);
+            batch.trace?.event('jump-accepted', batch.accepted + 1);
+            batch.jump = undefined;
+            if (batch.early) {
+                const next = batch.early;
+                batch.early = undefined;
+                next.editor = editor;
+                active = next;
+                refreshInline();
+                update(vs.l10n.t('Predicting…'));
+                showNext(next);
+            } else {
+                await request(editor, 'jump', batch.trace);
+            }
+        } catch {
+            if (active === batch) clear(false, 'failed');
+        }
+    }
+
+    function showNext(batch: Batch): void {
+        if (active !== batch || pending || batch.settling || batch.jump) return;
         const { editor, queue, trace } = batch;
         if (editor !== window.activeTextEditor || editor.document.version !== batch.version ||
             !atAnchor(batch) || !eligible(editor)) {
@@ -308,6 +390,12 @@ export function activate(context: vs.ExtensionContext) {
             batch.first ??= queue[0].start === batch.anchor && queue[0].end === batch.anchor ? 'inline' : 'next-edit';
             update();
             present(batch);
+        } else if (batch.done && batch.target) {
+            const target = batch.target;
+            batch.target = undefined;
+            void offerJump(batch, target).catch(() => {
+                if (active === batch) clear(false, 'failed');
+            });
         } else if (batch.done) {
             active = undefined;
             if (batch.accepted) {
@@ -370,6 +458,7 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     async function accept() {
+        if (active?.jump) return acceptJump(active);
         const p = pending;
         if (!p || p.kind === 'ghost' || p.applying || (p.kind === 'edit' && !p.shown)) return;
         const { editor, queue } = p;
@@ -394,30 +483,39 @@ export function activate(context: vs.ExtensionContext) {
         } catch { if (pending === p) clear(false, 'apply-failed'); }
     }
 
-    async function request(editor: vs.TextEditor, origin: EditorOrigin = 'auto', parent?: Trace, inputAt?: InputTime) {
+    async function request(editor: vs.TextEditor, origin: EditorOrigin = 'auto', parent?: Trace, inputAt?: InputTime,
+        early?: { owner: Batch; position: vs.Position }) {
         const manual = origin === 'manual';
         const trace = log.begin(origin, parent, inputAt);
-        const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor, !manual);
+        const reason = early ? documentSkipReason(editor.document, true)
+            : editor !== window.activeTextEditor ? 'inactive' : skipReason(editor, !manual);
         if (reason) {
             trace?.finish(reason, editor.document);
-            if (origin === 'continuation') setContext('active', false);
+            if (!early && (origin === 'continuation' || origin === 'jump')) clear();
             return;
         }
         trace?.start();
-        clear(true, 'superseded');
-        setContext('active', true);
+        if (!early) {
+            clear(true, 'superseded');
+            setContext('active', true);
+        }
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
-        const doc = editor.document, version = doc.version, pos = editor.selection.active;
+        const doc = editor.document, version = doc.version, pos = early?.position ?? editor.selection.active;
         const batch: Batch = { controller, editor, version, anchor: doc.offsetAt(pos), queue: [],
             trace, accepted: 0, done: false };
-        active = batch;
-        update(vs.l10n.t('Predicting…'));
+        if (early) early.owner.early = batch;
+        else {
+            active = batch;
+            update(vs.l10n.t('Predicting…'));
+        }
+        const current = () => active === batch || active?.early === batch;
         try {
             const token = await readToken();
-            if (!token || active !== batch) return trace?.failure(signal, false);
-            if (doc.version !== version || editor !== window.activeTextEditor ||
-                !editor.selection.active.isEqual(pos) || skipReason(editor, !manual)) {
+            if (!token || !current()) return trace?.failure(signal, false);
+            if (doc.version !== version || documentSkipReason(doc, !manual) ||
+                (active === batch && (batch.editor !== window.activeTextEditor ||
+                    !batch.editor.selection.active.isEqual(pos) || !eligible(batch.editor)))) {
                 trace?.finish('stale');
                 return clear(true);
             }
@@ -425,21 +523,26 @@ export function activate(context: vs.ExtensionContext) {
             const edits = await predict(connections, {
                 path: documentPath(doc),
                 language: doc.languageId, text: doc.getText(), line: pos.line, column: pos.character,
-                offset: batch.anchor, context: editorContext.collect(editor)
+                offset: batch.anchor, context: editorContext.collect(batch.editor), cursorPrediction: origin === 'jump'
             }, token, signal, trace, {
+                target(value) {
+                    if (current() && !signal.aborted) batch.target = value;
+                },
                 append(edit) {
-                    if (active !== batch || signal.aborted) return;
+                    if (!current() || signal.aborted) return;
                     delivered++;
                     batch.queue.push(edit);
                     showNext(batch);
                 },
                 retract() {
-                    if (active !== batch) return;
+                    if (!current()) return;
                     batch.queue.length = 0;
-                    clearPreview(true, 'retracted');
+                    if (active === batch) clearPreview(true, 'retracted');
                 }
             });
-            if (active !== batch) return trace?.failure(signal, false);
+            if (!current()) return trace?.failure(signal, false);
+            // A pure cursor reply must not chain back and forth without an intervening edit.
+            if (origin === 'jump' && !edits.length) batch.target = undefined;
             batch.done = true;
             batch.queue.push(...edits.slice(delivered));
             showNext(batch);
@@ -447,6 +550,11 @@ export function activate(context: vs.ExtensionContext) {
             else trace?.empty();
         } catch (error) {
             trace?.failure(signal, error instanceof TabDenied, error);
+            if (active?.early === batch) {
+                active.early = undefined;
+                if (error instanceof TabDenied) accessDenied();
+                return;
+            }
             if (active !== batch) return;
             clear(true, 'failed');
             if (error instanceof TabDenied) {
@@ -586,6 +694,11 @@ export function activate(context: vs.ExtensionContext) {
     function selectionChanged(event: vs.TextEditorSelectionChangeEvent) {
         const editor = event.textEditor;
         if (editor !== window.activeTextEditor) return;
+        if (active?.jump?.opening && editor.document === active.jump.dest.document) {
+            if (event.kind !== undefined && (!editor.selection.isEmpty ||
+                !editor.selection.active.isEqual(active.jump.dest.position))) clear(false, 'selection-changed');
+            return;
+        }
         if (debounce && !sameInput(debounce, event.kind === undefined)) return clear(true, 'selection-changed');
         if (!active) return;
         if (editor !== active.editor || !eligible(editor)) return clear(true, 'selection-changed');
@@ -730,7 +843,10 @@ export function activate(context: vs.ExtensionContext) {
             editorContext.reset();
             clear(true, 'workspace-changed');
         }),
-        workspace.onDidCloseTextDocument(doc => editorContext.close(doc)),
+        workspace.onDidCloseTextDocument(doc => {
+            if (active?.jump?.dest.document === doc) clear(false, 'editor-changed');
+            editorContext.close(doc);
+        }),
         window.onDidChangeVisibleTextEditors(editors => editors.forEach(e => editorContext.observe(e))),
         window.onDidChangeTextEditorVisibleRanges(e => editorContext.observe(e.textEditor)),
         workspace.onDidOpenTextDocument(doc => {
@@ -739,18 +855,25 @@ export function activate(context: vs.ExtensionContext) {
             if (doc === window.activeTextEditor?.document) clear(true, 'editor-changed');
         }),
         workspace.onDidChangeTextDocument(event => {
+            if (event.contentChanges.length) {
+                rejected.clear();
+                if (active?.jump?.dest.document === event.document ||
+                    (active?.jump?.opening && active.editor.document === event.document)) clear(false, 'document-changed');
+            }
             editorContext.change(event);
             changed(event);
         }),
         window.onDidChangeActiveTextEditor(editor => {
             if (editor) editorContext.observe(editor);
+            // Switching tabs can briefly leave VS Code with no active text editor.
+            if (active?.jump?.opening && (!editor || editor.document === active.jump.dest.document)) return;
             clear(false, 'editor-changed');
         }),
         window.onDidChangeTextEditorSelection(event => {
             if (event.textEditor === window.activeTextEditor) editorContext.rememberErrors(event.textEditor.document);
             selectionChanged(event);
         }),
-        { dispose() { loginRevision++; session.abort(); editorContext.reset(true); clearTimeout(timer); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
+        { dispose() { loginRevision++; session.abort(); editorContext.reset(true); clearTimeout(timer); active?.early?.controller.abort(); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
     );
     return checkLogin();
 }

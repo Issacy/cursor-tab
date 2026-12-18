@@ -4,9 +4,10 @@ import type { Connections } from './connections';
 import { constants } from 'node:http2';
 import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
 
+export type CursorTarget = { relativePath: string; lineNumberOneIndexed: number; shouldRetriggerCpp: boolean };
 type Candidate = { text: string; first?: number; last?: number; missingText?: boolean };
 export type Edit = { start: number; end: number; text: string };
-export type Snapshot = { path: string; language: string; text: string; line: number; column: number; offset: number; context?: RequestContext };
+export type Snapshot = { path: string; language: string; text: string; line: number; column: number; offset: number; context?: RequestContext; cursorPrediction?: boolean };
 export class TabDenied extends Error {}
 
 const maxBytes = 1024 * 1024;
@@ -33,7 +34,7 @@ function safePrefix(source: string, offset: number, edits: Edit[]) {
     return edits.length > 0;
 }
 
-type Preview = { append(edit: Edit): void; retract(): void };
+type Preview = { append(edit: Edit): void; retract(): void; target?(value: CursorTarget): void };
 type PlanOptions = { editor?: boolean; trace?: Trace };
 
 function planner(source: string, offset: number, { editor, trace }: PlanOptions, preview?: Preview) {
@@ -96,9 +97,10 @@ export function planEdits(source: string, candidates: Candidate[], offset: numbe
 }
 
 export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace, editor = false,
-    onDone?: (items: Candidate[]) => void): Promise<Candidate[]> {
+    onDone?: (items: Candidate[]) => void, onTarget?: (target: CursorTarget) => void): Promise<Candidate[]> {
     const edits: Candidate[] = [];
     let current: Candidate | undefined;
+    let target: CursorTarget | undefined;
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let hasText = false, inEdit = false, finished = false, removeEol = false;
     let pending: Buffer = Buffer.alloc(0), total = 0;
@@ -152,6 +154,12 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
             }
             if (flag === 2) { finished = true; continue; }
             trace?.frame(msg);
+            const point = msg.cursorPredictionTarget;
+            if (editor && !target && typeof point?.relativePath === 'string' && point.relativePath &&
+                Number.isSafeInteger(point.lineNumberOneIndexed) && point.lineNumberOneIndexed >= 1) {
+                target = { relativePath: point.relativePath, lineNumberOneIndexed: point.lineNumberOneIndexed,
+                    shouldRetriggerCpp: point.shouldRetriggerCpp === true };
+            }
             if (msg.beginEdit) {
                 if (current || inEdit) reject('nested-edit');
                 inEdit = true;
@@ -184,6 +192,7 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     if (inEdit) reject('unclosed-edit');
     if (!finished) reject('missing-end');
     commit();
+    if (target) onTarget?.(target);
     return edits;
 }
 
@@ -201,6 +210,7 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
     }
     const data = Buffer.from(JSON.stringify({
         ...(editor ? doc.context : undefined),
+        cppIntentInfo: editor && doc.cursorPrediction ? { source: 'cursor_prediction' } : undefined,
         currentFile: {
             relativeWorkspacePath: doc.path, contents, languageId: doc.language,
             cursorPosition: { line: doc.line, column: doc.column }
@@ -231,7 +241,7 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
         const edits = await decode(stream, trace, editor, items => {
             signal.throwIfAborted();
             if (editor) plan.advance(items);
-        });
+        }, preview?.target);
         signal.throwIfAborted();
         if (trace) {
             trace.stage = 'plan';

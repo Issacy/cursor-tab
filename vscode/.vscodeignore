@@ -1,5 +1,7 @@
 **
 !dist/extension.js
+!assets/icon.png
+!assets/cursor-tab.ttf
 !package.json
 !package.nls.json
 !package.nls.zh-cn.json

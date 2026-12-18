@@ -1,4 +1,5 @@
 {
+  "icon.status": "Cursor Tab status bar icon",
   "displayName": "Cursor Tab for VS Code (Unofficial)",
   "description": "Unofficial Cursor Tab integration for VS Code. Experimental inline completions and next edit suggestions.",
   "terminal.description": "Suggest shell command continuations using Cursor Tab.",

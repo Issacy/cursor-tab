@@ -18,6 +18,7 @@ type Pending = {
 export function activate(context: vs.ExtensionContext) {
     const { window, workspace, commands } = vs;
     const status = window.createStatusBarItem(vs.StatusBarAlignment.Right, 15);
+    status.name = 'Cursor Tab';
     const decoration = window.createTextEditorDecorationType({
         backgroundColor: new vs.ThemeColor('diffEditor.removedTextBackground'),
         after: { color: new vs.ThemeColor('editorGhostText.foreground'), margin: '0 0 0 1em' }
@@ -41,8 +42,9 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     function update(message = enabledFolder ? vs.l10n.t('On') : vs.l10n.t('Off')) {
-        status.text = '$(edit) Cursor Tab: ' + message;
-        status.tooltip = vs.l10n.t('Toggle suggestions for the current folder');
+        status.text = '$(cursor-tab-mark) ' + message;
+        status.accessibilityInformation = { label: 'Cursor Tab, ' + message };
+        status.tooltip = 'Cursor Tab · ' + vs.l10n.t('Toggle suggestions for the current folder');
         status.command = 'cursorTab.toggle';
         status.show();
     }

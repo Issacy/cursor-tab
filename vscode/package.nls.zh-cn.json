@@ -1,4 +1,5 @@
 {
+  "icon.status": "Cursor Tab 状态栏图标",
   "displayName": "Cursor Tab（非官方）",
   "description": "在 VS Code 中使用 Cursor Tab 的行内补全和下一处编辑建议。非官方实验版。",
   "terminal.description": "使用 Cursor Tab 补全终端命令。",

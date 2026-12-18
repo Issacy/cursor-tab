@@ -246,3 +246,22 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   assert.equal(s.config.remindProposedApi,true)
   assert.equal(s.config.excludeCopilot,false)
 })
+
+test('status bar uses the custom mark and keeps the extension name accessible',async()=>{
+  const manifest=require('../package.json')
+  const s=session([])
+  assert.equal(s.status.text,'$(cursor-tab-mark) Off')
+  assert.equal(s.status.command,'cursorTab.toggle')
+  assert.match(s.status.accessibilityInformation.label,/Cursor Tab.*Off/)
+  await s.command('toggle')
+  assert.equal(s.status.text,'$(cursor-tab-mark) On')
+  assert.match(s.status.accessibilityInformation.label,/Cursor Tab.*On/)
+  const icon=manifest.contributes.icons['cursor-tab-mark'].default
+  assert.equal(icon.fontCharacter,'\\E001')
+  const png=readFileSync(require.resolve('../'+manifest.icon))
+  assert.equal(png.toString('ascii',1,4),'PNG')
+  assert.equal(png.readUInt32BE(16),256)
+  assert.equal(png.readUInt32BE(20),256)
+  const font=readFileSync(require.resolve('../'+icon.fontPath))
+  assert.equal(font.readUInt32BE(0),0x10000)
+})

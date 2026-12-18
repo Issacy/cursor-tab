@@ -8,9 +8,9 @@
 
 ## 使用方法
 
-1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.2.3.vsix`。
+1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.2.8.vsix`。
 2. 在受信任的本地文件夹中打开代码文件，运行 **Cursor Tab: 通过浏览器登录**，在浏览器中批准登录。等待期间可以在 VS Code 取消。
-3. 点击状态栏的 **Cursor Tab: 已关闭**，或运行 **Cursor Tab: 切换本次会话的编辑器补全**。阅读数据提示并确认后生效。当前窗口一次只启用一个文件夹，插件重启后默认关闭。
+3. 点击状态栏右侧标有「已关闭」的箭头图标，或运行 **Cursor Tab: 切换本次会话的编辑器补全**。阅读数据提示并确认后生效。当前窗口一次只启用一个文件夹，插件重启后默认关闭。
 4. 输入后停顿 350 毫秒，或执行 **Cursor Tab: 请求补全**。测试时建议打开 VS Code 行内建议，并暂停其他补全插件。
 
 | 建议类型 | 操作 |
@@ -50,6 +50,8 @@ npm ci
 npm test
 npm run package
 ```
+
+在 `vscode/` 下执行 `npm run icons`，可以用 `assets/` 中的矢量图形重新生成扩展图标和状态栏单色字体。
 
 Kotlin Multiplatform 核心把按行返回的修改转换为可按顺序执行的 UTF-16 编辑操作，测试覆盖 JVM 和 JS。VS Code 插件将 Kotlin/JS 产物与 TypeScript 一起打包。修改 Kotlin 后需要重新生成 JS 产物。JetBrains 适配器计划后续实现。
 

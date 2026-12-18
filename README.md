@@ -8,9 +8,9 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Try it
 
-1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.3.vsix` from a local build.
+1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.8.vsix` from a local build.
 2. Open a code file in a trusted local folder. Run **Cursor Tab: Sign In via Browser** and approve the login. You can cancel it in VS Code.
-3. Click **Cursor Tab: Off** in the status bar or run **Cursor Tab: Toggle Suggestions for This Session**. Review the data notice before enabling it. Only one folder is enabled in the current window. Restarting the extension resets that choice.
+3. Click the arrow icon labeled **Off** on the right of the status bar or run **Cursor Tab: Toggle Suggestions for This Session**. Review the data notice before enabling it. Only one folder is enabled in the current window. Restarting the extension resets that choice.
 4. Type and pause for 350 ms or run **Cursor Tab: Request Suggestion**. For easier testing, turn on VS Code inline suggestions and pause other completion providers.
 
 | Suggestion | Action |
@@ -50,6 +50,8 @@ npm ci
 npm test
 npm run package
 ```
+
+Run `npm run icons` in `vscode/` to regenerate the extension PNG and the monochrome status bar font from the artwork in `assets/`.
 
 The Kotlin Multiplatform core maps line replacements to ordered UTF-16 edits and runs tests on JVM and JS. The VS Code adapter bundles the JS build with TypeScript. Rebuild the JS distribution after changing Kotlin. A JetBrains adapter is planned.
 

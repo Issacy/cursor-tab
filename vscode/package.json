@@ -1,7 +1,8 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.3",
+  "version": "0.2.8",
+  "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
   "license": "MIT",
@@ -38,6 +39,15 @@
     }
   },
   "contributes": {
+    "icons": {
+      "cursor-tab-mark": {
+        "description": "%icon.status%",
+        "default": {
+          "fontPath": "./assets/cursor-tab.ttf",
+          "fontCharacter": "\\E001"
+        }
+      }
+    },
     "terminal": {
       "completionProviders": [
         { "description": "%terminal.description%" }
@@ -127,15 +137,20 @@
     ]
   },
   "scripts": {
+    "icons": "node assets/build.mjs",
     "build": "tsc --noEmit && node build.mjs",
     "test": "npm run build && node --test test/*.test.cjs",
     "package": "npm run build && vsce package --no-dependencies"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "^22.15.0",
     "@types/vscode": "1.100.0",
     "@vscode/vsce": "^3.6.0",
+    "@xmldom/xmldom": "0.9.12",
     "esbuild": "^0.27.0",
+    "svg2ttf": "6.1.0",
+    "svgpath": "2.7.2",
     "typescript": "~5.9.3"
   }
 }

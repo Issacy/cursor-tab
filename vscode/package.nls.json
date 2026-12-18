@@ -15,7 +15,7 @@
   "command.accept": "Go to or Accept Next Edit",
   "command.dismiss": "Dismiss Suggestion",
   "command.options": "Options",
-  "config.editor.enabled": "**Global editor suggestions** Enable in all trusted windows, including standalone and untitled files. Requests send document text (up to 600 lines of content from 50,000 UTF-16 units onward), including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position to Cursor. Disable before editing secrets.",
+  "config.editor.enabled": "**Global editor suggestions** Enable in all trusted windows, including standalone and untitled files. Requests send document text (up to 600 lines of content from 50,000 UTF-16 units onward), including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position to Cursor. Requests may include recent edits (even deleted text), errors and visible snippets from other files. Disable before editing secrets.",
   "command.showLog": "Show Debug Log",
   "command.toggleLog": "Toggle Debug Logging",
   "config.editor.enabledLanguages": "**Automatic suggestions by language** Controls inline and next edit suggestions by VS Code language ID. A specific ID overrides `*`. Manual requests ignore this setting.",

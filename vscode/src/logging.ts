@@ -126,6 +126,10 @@ export class Trace {
         this.write(`request caret=${line + 1}:${column + 1} chars=${text.length} eol=${text.includes('\r\n') ? 'CRLF' : 'LF'} sentChars=${sentChars}`);
     }
 
+    context(patches: number, errors: number, files: number) {
+        this.write(`context patches=${patches} errors=${errors} files=${files}`);
+    }
+
     response(status: number) {
         this.status = status;
         this.responseMs = Math.round(performance.now() - this.started);

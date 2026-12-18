@@ -1,0 +1,259 @@
+import * as vs from 'vscode';
+import { History } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
+
+type Version = { version: number; text: string };
+type View = {
+    relativeWorkspacePath: string;
+    ranges: readonly vs.Range[];
+    lastViewedAt: number;
+    document?: vs.TextDocument;
+    closedText?: string[];
+};
+type Policy = {
+    enableRvfTracking?: boolean;
+    shouldFetchRvfText?: boolean;
+    excludeRecentlyViewedFilesPatterns?: string[];
+    useWhitespaceDiffHistory?: boolean;
+    includeUnchangedLines?: boolean;
+};
+
+function recordChanges(history: History, id: string, file: string, text: string, changes: readonly vs.TextDocumentContentChangeEvent[]) {
+    // Offsets in one event refer to the same pre-edit document.
+    const ordered = [...changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
+    for (const [i, change] of ordered.entries()) {
+        const start = change.rangeOffset, end = start + change.rangeLength;
+        const from = start ? text.lastIndexOf('\n', start - 1) + 1 : 0;
+        const lf = text.indexOf('\n', end);
+        const to = lf < 0 ? text.length : text[lf - 1] === '\r' ? lf - 1 : lf;
+        const before = text.slice(from, to);
+        const after = text.slice(from, start) + change.text + text.slice(end, to);
+        history.record(id, file, change.range.start.line + 1, before.replaceAll('\r\n', '\n'), after.replaceAll('\r\n', '\n'), lf < 0);
+        // Only overlapping rows need the previous replacement when processing earlier offsets.
+        const earlier = ordered[i + 1];
+        if (earlier && earlier.rangeOffset + earlier.rangeLength >= from) {
+            text = text.slice(0, start) + change.text + text.slice(end);
+        }
+    }
+}
+
+function position(p: vs.Position) {
+    return { line: p.line + 1, column: p.character + 1 };
+}
+
+function wireRange(range: vs.Range) {
+    return { startPosition: position(range.start), endPosition: position(range.end) };
+}
+
+function diagnosticKey(d: vs.Diagnostic) {
+    const { start, end } = d.range;
+    return [start.line, start.character, end.line, end.character, d.message].join(':');
+}
+
+function errors(doc: vs.TextDocument) {
+    return vs.languages.getDiagnostics(doc.uri).filter(d => d.severity === vs.DiagnosticSeverity.Error &&
+        [d.range.start, d.range.end].every(p => p.line + 1 < 100000 && p.character + 1 < 10000));
+}
+
+function diagnostic(d: vs.Diagnostic) {
+    return {
+        message: d.message, source: d.source, severity: 1, range: wireRange(d.range),
+        relatedInformation: d.relatedInformation?.map(info => ({
+            message: info.message, range: wireRange(info.location.range)
+        }))
+    };
+}
+
+function snippet(doc: vs.TextDocument, ranges: readonly vs.Range[]) {
+    return ranges.map(range => doc.getText(range).split(/\r?\n/).map(line => {
+        if (line.length <= 512) return line;
+        const cut = /[\uD800-\uDBFF]/.test(line[511]) ? 511 : 512;
+        return line.slice(0, cut) + '...';
+    }).join('\n'));
+}
+
+function additionalFile(view: View, isOpen: boolean, withText: boolean) {
+    const { relativeWorkspacePath, ranges, document, closedText } = view;
+    const content = withText ? (document ? snippet(document, ranges) : closedText) : undefined;
+    return {
+        relativeWorkspacePath, isOpen, lastViewedAt: isOpen ? undefined : view.lastViewedAt,
+        visibleRangeContent: content ?? ranges.map(() => ''),
+        startLineNumberOneIndexed: ranges.map(r => r.start.line + 1),
+        visibleRanges: ranges.map(r => ({ startLineNumber: r.start.line + 1, endLineNumberInclusive: r.end.line + 1 }))
+    };
+}
+
+export type RequestContext = ReturnType<EditorContext['collect']>;
+
+export class EditorContext {
+    private versions = new WeakMap<vs.TextDocument, Version>();
+    private history = new History();
+    private readonly views = new Map<string, View>();
+    private recent?: { document: vs.TextDocument; at: number; keys: string[] };
+    private policy?: Policy;
+    private pending?: AbortController;
+    private nextRefresh = 0;
+
+    constructor(private readonly eligible: (doc: vs.TextDocument) => boolean,
+        private readonly path: (doc: vs.TextDocument) => string) {}
+
+    reset(accountChanged = false) {
+        if (accountChanged) {
+            this.pending?.abort();
+            this.pending = undefined;
+            this.nextRefresh = 0;
+            this.policy = undefined;
+        }
+        this.history = new History();
+        this.versions = new WeakMap();
+        this.recent = undefined;
+        this.views.clear();
+        this.configure();
+    }
+
+    private configure() {
+        if (this.policy) this.history.configure(this.policy.useWhitespaceDiffHistory === true,
+            this.policy.includeUnchangedLines === true);
+        for (const editor of vs.window.visibleTextEditors) this.observe(editor);
+    }
+
+    async refresh(token: string) {
+        if (this.pending || Date.now() < this.nextRefresh) return;
+        const controller = this.pending = new AbortController();
+        this.nextRefresh = Date.now() + 60000;
+        try {
+            const response = await fetch('https://api2.cursor.sh/aiserver.v1.AiService/CppConfig', {
+                method: 'POST', redirect: 'error',
+                headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', Authorization: 'Bearer ' + token },
+                body: JSON.stringify({ supportsCpt: true, model: '' }),
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])
+            });
+            if (!response.ok) return;
+            const policy = await response.json() as Policy;
+            if (controller.signal.aborted || !policy || typeof policy !== 'object' || Array.isArray(policy)) return;
+            this.policy = policy;
+            for (const [key, view] of this.views) {
+                if (!this.allowedView(view.relativeWorkspacePath)) this.views.delete(key);
+                else if (!policy.shouldFetchRvfText) view.closedText = undefined;
+            }
+            this.configure();
+        } catch {
+            // The last successful policy remains valid. Never block a suggestion on configuration.
+        } finally {
+            if (controller === this.pending) this.pending = undefined;
+        }
+    }
+
+    private allowedView(path: string) {
+        const excluded = this.policy?.excludeRecentlyViewedFilesPatterns;
+        return this.policy?.enableRvfTracking === true &&
+            !(Array.isArray(excluded) && excluded.some(pattern => typeof pattern === 'string' && path.includes(pattern)));
+    }
+
+    private forget(doc: vs.TextDocument) {
+        const id = doc.uri.toString();
+        this.views.delete(id);
+        this.versions.delete(doc);
+        this.history.forget(id);
+        if (this.recent?.document.uri.toString() === id) this.recent = undefined;
+    }
+
+    open(doc: vs.TextDocument) {
+        if (!this.eligible(doc)) return this.forget(doc);
+        const view = this.views.get(doc.uri.toString());
+        if (view) {
+            view.document = doc;
+            view.closedText = undefined;
+        }
+        const editor = vs.window.visibleTextEditors.find(e => e.document === doc);
+        if (editor) this.observe(editor);
+    }
+
+    observe(editor: vs.TextEditor) {
+        const doc = editor.document;
+        if (!this.eligible(doc)) {
+            if (!doc.isClosed) this.forget(doc);
+            return;
+        }
+        if (this.versions.get(doc)?.version !== doc.version) {
+            this.versions.set(doc, { version: doc.version, text: doc.getText() });
+        }
+        const path = this.path(doc) + (doc.uri.scheme === 'vscode-notebook-cell' ? '#' + doc.uri.fragment : '');
+        if (!this.allowedView(path) || !editor.visibleRanges?.length) return;
+        const view = { document: doc, relativeWorkspacePath: path, ranges: editor.visibleRanges, lastViewedAt: Date.now() };
+        this.views.set(doc.uri.toString(), view);
+        return view;
+    }
+
+    close(doc: vs.TextDocument) {
+        this.versions.delete(doc);
+        if (this.recent?.document === doc) this.recent = undefined;
+        const view = this.views.get(doc.uri.toString());
+        if (view?.document === doc) {
+            if (this.policy?.shouldFetchRvfText === true) view.closedText = snippet(doc, view.ranges);
+            view.document = undefined;
+        }
+    }
+
+    change(event: vs.TextDocumentChangeEvent) {
+        const doc = event.document;
+        const previous = this.versions.get(doc);
+        if (!this.eligible(doc)) return this.forget(doc);
+        if (!previous) return;
+        this.versions.set(doc, { version: doc.version, text: doc.getText() });
+        if (previous.version + 1 === doc.version && event.contentChanges.length) {
+            recordChanges(this.history, doc.uri.toString(), this.path(doc), previous.text, event.contentChanges);
+        }
+    }
+
+    rememberErrors(doc: vs.TextDocument) {
+        if (!this.eligible(doc)) return;
+        const keys = [...new Set(errors(doc).map(diagnosticKey))].slice(0, 10);
+        this.recent = keys.length ? { document: doc, at: Date.now(), keys } : undefined;
+    }
+
+    private diagnostics(doc: vs.TextDocument) {
+        const live = errors(doc);
+        const selected = new Map(live.slice(0, 10).map(d => [diagnosticKey(d), d]));
+        const recent = this.recent;
+        if (recent?.document === doc && recent.at > Date.now() - 20000) {
+            const unresolved = new Map(live.map(d => [diagnosticKey(d), d]));
+            for (const key of recent.keys) {
+                const item = unresolved.get(key);
+                if (item) selected.set(key, item);
+            }
+        }
+        if (selected.size) return { relativeWorkspacePath: this.path(doc), errors: [...selected.values()].map(diagnostic) };
+    }
+
+    private additional(editor: vs.TextEditor) {
+        if (!this.policy?.enableRvfTracking) return [];
+        const open = [];
+        for (const other of vs.window.visibleTextEditors) {
+            if (other === editor) continue;
+            const view = this.observe(other);
+            if (view) open.push(additionalFile(view, true, true));
+        }
+        const recent = [];
+        const since = Date.now() - 15 * 60000;
+        for (const [key, view] of this.views) {
+            if (view.lastViewedAt < since || (view.document && !this.eligible(view.document))) {
+                this.views.delete(key);
+                continue;
+            }
+            if (key === editor.document.uri.toString() || open.some(f => f.relativeWorkspacePath === view.relativeWorkspacePath)) continue;
+            recent.push(additionalFile(view, false, this.policy.shouldFetchRvfText === true));
+        }
+        return [...recent.sort((a, b) => a.lastViewedAt! - b.lastViewedAt!), ...open];
+    }
+
+    collect(editor: vs.TextEditor) {
+        this.observe(editor);
+        return {
+            additionalFiles: this.additional(editor),
+            fileDiffHistories: this.history.snapshot().map(g => ({
+                fileName: g.fileName, diffHistory: g.diffHistory, diffHistoryTimestamps: []
+            })),
+            linterErrors: this.diagnostics(editor.document)
+        };
+    }
+}

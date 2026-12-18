@@ -1,5 +1,6 @@
 import { Minimatch } from 'minimatch';
 import { createPreview } from './preview';
+import { EditorContext } from './context';
 import { Connections } from './connections';
 import { registerLogging, type CancelCause, type EditorOrigin, type InputTime, type Trace } from './logging';
 import * as vs from 'vscode';
@@ -84,6 +85,7 @@ export function activate(context: vs.ExtensionContext) {
         const wasReady = loginState === 'ready';
         loginRevision++;
         loginState = state;
+        editorContext.reset(true);
         if (wasReady) {
             // Invalidate any confirmation dialog opened for the previous account.
             if (!session.signal.aborted) {
@@ -114,6 +116,7 @@ export function activate(context: vs.ExtensionContext) {
         }
         if (revision !== loginRevision || session.signal.aborted) return;
         if (!token || loginState !== 'ready') setLogin(token ? 'ready' : 'missing');
+        if (token && workspace.isTrusted && editorEnabled()) void editorContext.refresh(token);
         return token;
     }
 
@@ -206,6 +209,7 @@ export function activate(context: vs.ExtensionContext) {
             }));
     }
     let exclusions = readExclusions();
+    const editorContext = new EditorContext(doc => !documentSkipReason(doc, true), documentPath);
 
     function documentPath(doc: vs.TextDocument) {
         return workspace.asRelativePath(doc.uri, false).replace(/\\/g, '/');
@@ -261,6 +265,7 @@ export function activate(context: vs.ExtensionContext) {
                     if (controller.signal.aborted) await context.secrets.delete(secret);
                     if (!controller.signal.aborted) {
                         setLogin('ready');
+                        if (workspace.isTrusted && editorEnabled()) void editorContext.refresh(token);
                         void window.showInformationMessage(vs.l10n.t('Cursor Tab: Signed in.'));
                     }
                 } finally { listener.dispose(); }
@@ -285,7 +290,7 @@ export function activate(context: vs.ExtensionContext) {
         if (!signedIn) return signIn();
         const choice = await window.showWarningMessage(
             vs.l10n.t('Enable Cursor Tab in all trusted windows?'),
-            { modal: true, detail: vs.l10n.t('Cursor receives the document text (up to 600 lines of content for files of 50,000 UTF-16 units or more), including unsaved edits, file path (possibly absolute outside a workspace), language and cursor position. This includes standalone files and untitled documents. Turn this off before editing secrets.') },
+            { modal: true, detail: vs.l10n.t('Cursor receives the document text (up to 600 lines of content for files of 50,000 UTF-16 units or more), including unsaved edits, file path (possibly absolute outside a workspace), language and cursor position. This includes standalone files and untitled documents. Requests may include recent edits (even deleted text), errors and visible snippets from other files. Turn this off before editing secrets.') },
             vs.l10n.t('Enable')
         );
         if (!signal.aborted && choice === vs.l10n.t('Enable')) await setEnabled(true);
@@ -420,7 +425,7 @@ export function activate(context: vs.ExtensionContext) {
             const edits = await predict(connections, {
                 path: documentPath(doc),
                 language: doc.languageId, text: doc.getText(), line: pos.line, column: pos.character,
-                offset: batch.anchor
+                offset: batch.anchor, context: editorContext.collect(editor)
             }, token, signal, trace, {
                 append(edit) {
                     if (active !== batch || signal.aborted) return;
@@ -693,6 +698,9 @@ export function activate(context: vs.ExtensionContext) {
             if (patternsChanged || event.affectsConfiguration('cursorTab.editor.maxFileChars') ||
                 event.affectsConfiguration('cursorTab.editor.enabledLanguages') ||
                 event.affectsConfiguration('cursorTab.editor.enabled')) {
+                const toggled = event.affectsConfiguration('cursorTab.editor.enabled');
+                editorContext.reset(toggled);
+                if (toggled && editorEnabled() && loginState === 'ready') void readToken();
                 clear(true, 'settings-changed');
             } else if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
@@ -702,6 +710,7 @@ export function activate(context: vs.ExtensionContext) {
             if (session.signal.aborted) return;
             session.abort();
             signingIn?.abort();
+            editorContext.reset(true);
             terminal.pause();
             connections.reset();
             clear(true, 'sign-out');
@@ -717,15 +726,31 @@ export function activate(context: vs.ExtensionContext) {
             ? request(window.activeTextEditor, 'manual') : log.begin('manual')?.finish('inactive')),
         commands.registerCommand('cursorTab.accept', accept),
         commands.registerCommand('cursorTab.dismiss', () => clear(true, 'dismissed')),
-        workspace.onDidChangeWorkspaceFolders(() => clear(true, 'workspace-changed')),
+        workspace.onDidChangeWorkspaceFolders(() => {
+            editorContext.reset();
+            clear(true, 'workspace-changed');
+        }),
+        workspace.onDidCloseTextDocument(doc => editorContext.close(doc)),
+        window.onDidChangeVisibleTextEditors(editors => editors.forEach(e => editorContext.observe(e))),
+        window.onDidChangeTextEditorVisibleRanges(e => editorContext.observe(e.textEditor)),
         workspace.onDidOpenTextDocument(doc => {
             // VS Code reopens the document when its language mode changes.
+            editorContext.open(doc);
             if (doc === window.activeTextEditor?.document) clear(true, 'editor-changed');
         }),
-        workspace.onDidChangeTextDocument(changed),
-        window.onDidChangeActiveTextEditor(() => clear(false, 'editor-changed')),
-        window.onDidChangeTextEditorSelection(selectionChanged),
-        { dispose() { loginRevision++; session.abort(); clearTimeout(timer); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
+        workspace.onDidChangeTextDocument(event => {
+            editorContext.change(event);
+            changed(event);
+        }),
+        window.onDidChangeActiveTextEditor(editor => {
+            if (editor) editorContext.observe(editor);
+            clear(false, 'editor-changed');
+        }),
+        window.onDidChangeTextEditorSelection(event => {
+            if (event.textEditor === window.activeTextEditor) editorContext.rememberErrors(event.textEditor.document);
+            selectionChanged(event);
+        }),
+        { dispose() { loginRevision++; session.abort(); editorContext.reset(true); clearTimeout(timer); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
     );
     return checkLogin();
 }

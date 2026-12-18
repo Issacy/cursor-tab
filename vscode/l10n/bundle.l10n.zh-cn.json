@@ -51,7 +51,7 @@
   "Toggle editor suggestions in all trusted windows": "切换所有受信任的窗口的编辑器补全",
   "Cursor Tab: Signed in.": "已登录 Cursor Tab。",
   "Enable Cursor Tab in all trusted windows?": "在所有受信任的窗口中开启 Cursor Tab 编辑器补全吗？",
-  "Cursor receives the document text (up to 600 lines of content for files of 50,000 UTF-16 units or more), including unsaved edits, file path (possibly absolute outside a workspace), language and cursor position. This includes standalone files and untitled documents. Turn this off before editing secrets.": "插件会向 Cursor 发送文档内容（含未保存的修改，达到 50,000 个 UTF-16 代码单元时仅保留光标附近最多 600 行正文）、文件路径（工作区外可能为绝对路径）、语言和光标位置。单独打开的文件和未命名文档也包括在内。处理敏感信息前请关闭补全。",
+  "Cursor receives the document text (up to 600 lines of content for files of 50,000 UTF-16 units or more), including unsaved edits, file path (possibly absolute outside a workspace), language and cursor position. This includes standalone files and untitled documents. Requests may include recent edits (even deleted text), errors and visible snippets from other files. Turn this off before editing secrets.": "插件会向 Cursor 发送文档内容（含未保存的修改，达到 50,000 个 UTF-16 代码单元时仅保留光标附近最多 600 行正文）、文件路径（工作区外可能为绝对路径）、语言和光标位置。单独打开的文件和未命名文档也包括在内。还可能发送近期编辑（含已删除的内容）、错误诊断及其他文件的可见片段。处理敏感信息前请关闭补全。",
   "Applies to all trusted windows, including standalone files, across restarts.": "对所有受信任的窗口生效，包括单独打开的文件。重启后保留。",
   "Debug logging": "调试日志",
   "Cursor Tab diagnostic logging disabled.": "已关闭 Cursor Tab 调试日志。",

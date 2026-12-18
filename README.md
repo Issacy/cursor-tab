@@ -10,7 +10,7 @@ An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline comple
 
 ## Get started
 
-**What gets sent to Cursor?** Editor requests include **text from the active file, including unsaved changes**, along with the file path, language and cursor position. Smaller files are sent in full. See [Data and access](#data-and-access) for the large-file policy. Editor suggestions are off by default. Enabling them covers all trusted windows, including remote and virtual workspaces. Turn them off before editing sensitive code.
+**What gets sent to Cursor?** Editor requests include **text from the active file, including unsaved changes**, along with the file path, language and cursor position. Smaller files are sent in full. Requests can also include recent edits (including deleted text), diagnostics and visible snippets from other files. See [Data and access](#data-and-access) for the large-file policy. Editor suggestions are off by default. Enabling them covers all trusted windows, including remote and virtual workspaces. Turn them off before editing sensitive code.
 
 1. Download [the VSIX from the latest release](https://github.com/Issacy/cursor-tab/releases/latest). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
 2. Open a file or create a new document in a trusted window. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
@@ -53,7 +53,9 @@ Terminal requests send the current line **including arguments**, caret position 
 
 `cursorTab.editor.maxFileChars` defaults to 5,000,000 UTF-16 code units, including line endings. Longer documents are skipped. Set it to `0` to remove the limit. Your existing overrides still apply.
 
-Below 50,000 units the editor sends the full document. At or above that threshold it keeps up to 600 lines of text around the caret, shifting the window at either end of the file. Other lines keep only their line breaks so line numbers stay intact. Files with 600 lines or fewer can still be sent in full, including long single lines. The extension calculates edits against the full local document. No other files or edit history are attached.
+Below 50,000 units the editor sends the full document. At or above that threshold it keeps up to 600 lines of text around the caret, shifting the window at either end of the file. Other lines keep only their line breaks so line numbers stay intact. Files with 600 lines or fewer can still be sent in full, including long single lines. The extension calculates edits against the full local document.
+
+The same request can include up to 90 recent edits across files, plus up to 10 current errors and 10 still unresolved errors seen in the active file in the last 20 seconds. Cursor's background configuration controls whether other visible editors and files viewed in the last 15 minutes are included. Previous views can supply just their paths and ranges or also the visible text. The extension uses editor buffers and the last observed view for closed files. It keeps this context in memory for the current window and clears it on sign-out or when editor suggestions are disabled. Background context follows the language, size and file exclusions. Terminal requests carry no editor context.
 
 The user setting `cursorTab.editor.excludeGlobs` defaults to `**/.env*`, `**/*.pem`, `**/*.key`, `**/*.cert`, `**/*.crt`, `**/.dev.vars` and `**/secrets.yml`. Your list replaces these patterns immediately. Set it to `[]` to disable file exclusions. Patterns match the path returned by VS Code. Files such as SSH private keys may fall outside the defaults.
 

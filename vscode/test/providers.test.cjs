@@ -9,12 +9,12 @@ const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 async function session(grants, root, messages = {}, initial = {}, host = {}) {
   const config = {remindProposedApi:false,...initial}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
-  const state = {connections:[],commands:{},sent:[],config,terminal}
+  const state = {payloads:[],connections:[],commands:{},sent:[],config,terminal}
   const event = () => ({dispose(){}})
   const events = new EventEmitter()
   const vscode = {
     version:'1.151.0',InlineCompletionEndOfLifeReasonKind:{Accepted:0,Rejected:1,Ignored:2},
-    ProgressLocation:{Notification:1},
+    ProgressLocation:{Notification:1},DiagnosticSeverity:{Error:0},
     EventEmitter:class {
       bus=new EventEmitter()
       event=fn=>{this.bus.on('change',fn);return {dispose:()=>this.bus.off('change',fn)}}
@@ -37,13 +37,15 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
       showWarningMessage:async()=> 'Enable',showInformationMessage(){},showErrorMessage(){},
       createTextEditorDecorationType:event,createStatusBarItem:()=> (state.status={show(){}}),
       onDidChangeActiveTerminal:event,onDidCloseTerminal:event,
-      onDidChangeActiveTextEditor:event,onDidChangeTextEditorSelection:fn=>{state.select=fn;return event()},
+      onDidChangeActiveTextEditor:fn=>{state.activateEditor=fn;return event()},
+      onDidChangeVisibleTextEditors:fn=>{state.visible=fn;return event()},
+      onDidChangeTextEditorVisibleRanges:fn=>{state.scroll=fn;return event()},visibleTextEditors:[],onDidChangeTextEditorSelection:fn=>{state.select=fn;return event()},
       registerTerminalCompletionProvider(provider){
         state.provider=provider
         return {dispose(){state.provider=undefined}}
       }
     },
-    languages:{registerInlineCompletionItemProvider(selector,provider,metadata){
+    languages:{getDiagnostics:()=>[],onDidChangeDiagnostics:fn=>{state.diagnostics=fn;return event()},registerInlineCompletionItemProvider(selector,provider,metadata){
       state.selector=selector
       state.inline=provider
       state.metadata=metadata
@@ -51,7 +53,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
     }},
     workspace:{
       isTrusted:host.trusted??true, getWorkspaceFolder:()=>({uri:{scheme:'file',toString:()=>'file:///demo'}}),
-      onDidOpenTextDocument:fn=>{state.open=fn;return event()},
+      onDidCloseTextDocument:fn=>{state.close=fn;return event()},onDidOpenTextDocument:fn=>{state.open=fn;return event()},
       onDidChangeWorkspaceFolders:event,onDidChangeTextDocument:fn=>{state.change=fn;return event()},
       onDidChangeConfiguration:fn=>{events.on('config',fn);return {dispose:()=>events.off('config',fn)}},
       getConfiguration:()=>({
@@ -71,7 +73,9 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
       const stream=state.stream=new Readable({read(){},signal})
       state.signal=signal
       stream.end=data=>{
-        state.sent.push(JSON.parse(data.subarray(5)).currentFile)
+        const payload=JSON.parse(data.subarray(5))
+        state.payloads.push(payload)
+        state.sent.push(payload.currentFile)
         queueMicrotask(()=>{
           stream.emit('response',{':status':state.httpStatus??200})
           state.beforeFrames?.()
@@ -389,7 +393,7 @@ test('language defaults match Copilot for automatic suggestions only',async()=>{
   for (const language of ['plaintext','markdown','scminput']) {
     doc.languageId=language
     s.open(doc)
-    s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+    s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
     assert.equal(armed,false)
     assert.equal(s.metadata,undefined)
     assert.match(s.output.at(-1),/auto result=language .*cursorTab.editor.enabledLanguages/)
@@ -403,7 +407,7 @@ test('language defaults match Copilot for automatic suggestions only',async()=>{
   doc.languageId='shellscript'
   s.open(doc)
   assert.ok(s.metadata)
-  s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
   await wait(420)
   assert.equal(s.sent.at(-1).languageId,'shellscript')
 })
@@ -411,7 +415,7 @@ test('language defaults match Copilot for automatic suggestions only',async()=>{
 test('language overrides beat the wildcard, update live and do not suppress manual requests',async()=>{
   const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,'editor.enabledLanguages':{'*':false,plaintext:true}})
   const doc=shellEditor(s)
-  const type=()=>s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  const type=()=>s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
   type()
   assert.equal(s.metadata,undefined)
   doc.languageId='plaintext'
@@ -435,7 +439,7 @@ test('loose edits debounce normally and changing exclusions cancels work',async(
   const doc=shellEditor(s)
   s.vscode.workspace.getWorkspaceFolder=()=>undefined
   s.deferred=true
-  s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
   await wait(420)
   assert.equal(s.sent.length,1)
   await s.vscode.workspace.getConfiguration().update('editor.excludeGlobs',['**/*.sh'])
@@ -451,7 +455,7 @@ test('file glob overrides replace defaults with debug-only feedback and allow fi
   await s.command('suggest')
   assert.equal(s.output,undefined)
   await s.command('toggleLog')
-  s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
   assert.match(s.output.at(-1),/auto result=protected-file .*editor.excludeGlobs/)
   s.frames=[[2,{}]]
   for(const name of ['.env.local','a.pem','x/y.key','a.cert','a.crt','.dev.vars','secrets.yml']){
@@ -475,13 +479,208 @@ test('file glob overrides replace defaults with debug-only feedback and allow fi
   assert.doesNotMatch(s.output.join(' '),/private|secrets.yml|credentials|secret_source/)
 })
 
+function contextEditor(s,name,text,first=0,last=0){
+  const uri={path:'/'+name,scheme:'file',toString:()=>'file:///'+name}
+  const position=(line,character=0)=>({line,character,isEqual:o=>o.line===line&&o.character===character})
+  const range=(a,x,b,y)=>({start:position(a,x),end:position(b,y)})
+  const lines=()=>text.split('\n')
+  const doc={version:1,languageId:'typescript',uri,
+    get lineCount(){return lines().length},
+    lineAt:i=>({text:lines()[i],range:range(i,0,i,lines()[i].length)}),
+    offsetAt:p=>lines().slice(0,p.line).reduce((n,v)=>n+v.length+1,0)+p.character,
+    getText:r=>r?text.slice(doc.offsetAt(r.start),doc.offsetAt(r.end)):text}
+  const editor={document:doc,selections:[{}],selection:{active:position(0),isEmpty:true},
+    visibleRanges:[range(first,0,last,lines()[last].length)],setDecorations(){}}
+  editor.replace=(start,len,value)=>{
+    const change={range:range(0,start,0,start+len),rangeOffset:start,rangeLength:len,text:value}
+    text=text.slice(0,start)+value+text.slice(start+len)
+    doc.version++
+    editor.selection.active=position(0,start+value.length)
+    s.change({document:doc,contentChanges:[change]})
+  }
+  return editor
+}
+
+async function contextSession(policy={},settings={}){
+  const configs=[]
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {'editor.enabled':true,...settings},{
+    fetch:async(url,options)=>{
+      configs.push([String(url),JSON.parse(options.body)])
+      return typeof policy==='function'?policy():Response.json(policy)
+    }
+  })
+  s.configs=configs
+  s.frames=[[2,{}]]
+  s.vscode.workspace.asRelativePath=uri=>uri.path.slice(1)
+  s.focus=(editor,...others)=>{
+    s.vscode.window.activeTextEditor=editor
+    s.vscode.window.visibleTextEditors=[editor,...others]
+    s.activateEditor(editor)
+    s.visible?.([editor,...others])
+  }
+  await tick()
+  return s
+}
+
+test('editor context joins prior file edits, live errors and visible snippets in a single suggestion',async()=>{
+  const s=await contextSession({enableRvfTracking:true,shouldFetchRvfText:true})
+  const a=contextEditor(s,'a.ts','oldName\nnot-visible')
+  const b=contextEditor(s,'b.ts','newCall')
+  s.focus(a)
+  await s.command('toggleLog')
+  a.replace(0,7,'newNam')
+  a.replace(6,0,'e')
+  s.focus(b,a)
+  const range={start:{line:0,character:1},end:{line:0,character:4}}
+  const error={range,message:'unknown function',severity:0,source:'ts',relatedInformation:[
+    {message:'declared here',location:{uri:a.document.uri,range}}]}
+  s.vscode.languages.getDiagnostics=()=>[error,{...error,severity:1,message:'warning'}]
+  await s.command('suggest')
+  assert.equal(s.payloads.length,1)
+  const body=s.payloads[0]
+  assert.deepEqual(body.fileDiffHistories,[{fileName:'a.ts',diffHistory:['1-|oldName\n1+|newName\n'],diffHistoryTimestamps:[]}])
+  assert.equal(body.linterErrors.relativeWorkspacePath,'b.ts')
+  assert.equal(body.linterErrors.errors.length,1)
+  assert.equal(body.linterErrors.errors[0].severity,1)
+  assert.deepEqual(body.linterErrors.errors[0].range.startPosition,{line:1,column:2})
+  assert.equal(body.linterErrors.errors[0].relatedInformation[0].message,'declared here')
+  assert.deepEqual(body.additionalFiles[0].visibleRangeContent,['newName'])
+  assert.equal(body.additionalFiles[0].isOpen,true)
+  assert.doesNotMatch(JSON.stringify(body),/not-visible/)
+  assert.doesNotMatch(s.output.join(' '),/a\.ts|b\.ts|newName|unknown function|oldName/)
+  assert.equal(s.configs.length,1)
+  assert.match(s.configs[0][0],/AiService\/CppConfig$/)
+  s.focus(b)
+  await s.command('suggest')
+  assert.equal(s.payloads[1].additionalFiles[0].isOpen,false)
+  assert.deepEqual(s.payloads[1].additionalFiles[0].visibleRangeContent,['newName'])
+})
+
+test('editor context honors existing exclusions and clears retained content on policy changes',async()=>{
+  const s=await contextSession({enableRvfTracking:true,shouldFetchRvfText:true},{'terminal.enabled':true})
+  const a=contextEditor(s,'a.ts','removedBody')
+  const b=contextEditor(s,'b.ts','target')
+  const secret=contextEditor(s,'.env','notForCursor')
+  s.focus(a)
+  a.replace(0,11,'addedBody')
+  s.focus(b,a,secret)
+  await s.command('suggest')
+  assert.match(JSON.stringify(s.payloads[0]),/removedBody/)
+  assert.doesNotMatch(JSON.stringify(s.payloads[0]),/notForCursor|\.env/)
+  await s.vscode.workspace.getConfiguration().update('editor.excludeGlobs',['**/a.ts','**/.env'])
+  await s.command('suggest')
+  assert.doesNotMatch(JSON.stringify(s.payloads[1]),/addedBody|removedBody|a\.ts|notForCursor/)
+  await s.request('git st')
+  assert.equal(s.payloads[2].fileDiffHistories,undefined)
+  assert.equal(s.payloads[2].additionalFiles,undefined)
+  assert.equal(s.payloads[2].linterErrors,undefined)
+})
+
+test('editor context handles multiple cursors in CRLF documents, then forgets edits on account switch',async()=>{
+  const s=await contextSession({enableRvfTracking:true,shouldFetchRvfText:true})
+  const a=contextEditor(s,'a.ts','abc\r\nxyz')
+  const b=contextEditor(s,'b.ts','current')
+  s.focus(a)
+  a.document.getText=()=> 'a😀c\r\nx!z'
+  a.document.version++
+  s.change({document:a.document,contentChanges:[
+    {rangeOffset:1,rangeLength:1,text:'😀',range:{start:{line:0}}},
+    {rangeOffset:6,rangeLength:1,text:'!',range:{start:{line:1}}}
+  ]})
+  s.focus(b)
+  await s.command('suggest')
+  assert.deepEqual(s.payloads[0].fileDiffHistories[0].diffHistory,['1-|abc\n2-|xyz\n1+|a😀c\n2+|x!z\n'])
+  s.setCredential('other')
+  await tick()
+  await s.command('suggest')
+  assert.doesNotMatch(JSON.stringify(s.payloads[1]),/a\.ts|abc|xyz|😀/)
+  assert.equal(s.configs.length,2)
+})
+
+test('editor context drops even closed snippets and old edits after language or size changes',async()=>{
+  const s=await contextSession({enableRvfTracking:true,shouldFetchRvfText:true},{'editor.maxFileChars':12})
+  const one=contextEditor(s,'one.ts','before')
+  const two=contextEditor(s,'two.ts','before')
+  const main=contextEditor(s,'main.ts','main')
+  s.focus(one)
+  one.replace(0,6,'after')
+  s.focus(two)
+  two.replace(0,6,'after')
+  two.replace(5,0,' beyond limit')
+  s.close(one.document)
+  const reopened=contextEditor(s,'one.ts','markdown')
+  reopened.document.languageId='markdown'
+  s.open(reopened.document)
+  s.focus(main)
+  await s.command('suggest')
+  assert.deepEqual(s.payloads[0].additionalFiles,[])
+  assert.deepEqual(s.payloads[0].fileDiffHistories,[])
+})
+
+test('editor context uses recent unresolved errors and drops stale, invalid and resolved errors',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:10000})
+  const s=await contextSession()
+  const editor=contextEditor(s,'a.ts','a')
+  s.focus(editor)
+  const problem=(message,character=0)=>({severity:0,message,range:{start:{line:0,character},end:{line:0,character}}})
+  const seen=problem('seen')
+  let list=[seen,problem('resolved')]
+  s.vscode.languages.getDiagnostics=()=>list
+  s.select({textEditor:editor})
+  list=[problem('invalid',9999),...Array.from({length:10},(_,i)=>problem(String(i))),seen,seen]
+  await s.command('suggest')
+  assert.deepEqual(s.payloads[0].linterErrors.errors.map(e=>e.message),['0','1','2','3','4','5','6','7','8','9','seen'])
+  t.mock.timers.tick(20001)
+  await s.command('suggest')
+  assert.equal(s.payloads[1].linterErrors.errors.length,10)
+})
+
+test('editor context follows RVF flags, range positions, Unicode clipping and expiry',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:10000})
+  const s=await contextSession({enableRvfTracking:true,excludeRecentlyViewedFilesPatterns:['omit']})
+  const main=contextEditor(s,'main.ts','main')
+  const secondary=contextEditor(s,'sub.ts','invisible\n'+'x'.repeat(511)+'😀\nlast\nhidden',1,2)
+  const omit=contextEditor(s,'omit.ts','ignore')
+  s.focus(main,secondary,omit)
+  await s.command('suggest')
+  const files=s.payloads[0].additionalFiles
+  assert.equal(files.length,1)
+  assert.deepEqual(files[0].visibleRangeContent,['x'.repeat(511)+'...\nlast'])
+  assert.deepEqual(files[0].startLineNumberOneIndexed,[2])
+  assert.deepEqual(files[0].visibleRanges,[{startLineNumber:2,endLineNumberInclusive:3}])
+  s.focus(main)
+  s.close(secondary.document)
+  await s.command('suggest')
+  assert.deepEqual(s.payloads[1].additionalFiles[0].visibleRangeContent,[''])
+  t.mock.timers.tick(900001)
+  await s.command('suggest')
+  assert.deepEqual(s.payloads[2].additionalFiles,[])
+})
+
+test('editor context never waits for CppConfig and ignores late responses after credentials change',async()=>{
+  let release
+  const s=await contextSession(()=>new Promise(resolve=>{release=resolve}))
+  const main=contextEditor(s,'main.ts','main')
+  s.focus(main,contextEditor(s,'sub.ts','notVisibleWithoutConfig'))
+  await s.command('suggest')
+  assert.deepEqual(s.payloads[0].additionalFiles,[])
+  const first=release
+  s.setCredential('different')
+  await tick()
+  first(Response.json({enableRvfTracking:true}))
+  release(Response.error())
+  await tick()
+  await s.command('suggest')
+  assert.deepEqual(s.payloads[1].additionalFiles,[])
+})
+
 test('editor debounce follows the live setting and only delays typing',async t=>{
   const s=await session([],undefined,{}, {'editor.enabled':true})
   const doc=shellEditor(s)
   s.frames=[[2,{}]]
   const type=()=>{
     doc.version++
-    s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+    s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
   }
   t.mock.timers.enable({apis:['setTimeout']})
   type()
@@ -564,7 +763,7 @@ test('editor file length uses one inclusive configurable limit and never arms Es
     doc.version++
     doc.getText=skip?()=>assert.fail('read oversized text'):read
     if(limit!==undefined)await s.vscode.workspace.getConfiguration().update('editor.maxFileChars',limit)
-    s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+    s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
     assert.equal(armed,!skip)
     assert.equal(!!s.metadata,!skip)
     if(skip)assert.match(s.output.at(-1),/auto result=size .*editor.maxFileChars/)
@@ -1031,7 +1230,7 @@ async function streamingEditor(languageId='shellscript') {
     source+=text
     doc.version++
     offset+=text.length
-    s.change({document:doc,contentChanges:[{rangeOffset:start,rangeLength:0,text}]})
+    s.change({document:doc,contentChanges:[{range:{start:{line:1}},rangeOffset:start,rangeLength:0,text}]})
     s.select({textEditor:editor})
   }
   s.move=()=>{offset--;s.select({textEditor:editor})}
@@ -1298,7 +1497,7 @@ test('dismiss, undo or typing cancel a continuation and only typing schedules a 
     const signal=s.signal
     if(action==='dismiss')await s.command('dismiss')
     if(action==='undo')s.change({document:s.vscode.window.activeTextEditor.document,reason:1,
-      contentChanges:[{rangeOffset:s.sent[0].contents.length,rangeLength:5,text:''}]})
+      contentChanges:[{range:{start:{line:1}},rangeOffset:s.sent[0].contents.length,rangeLength:5,text:''}]})
     if(action==='type')s.insert('!')
     assert.ok(signal.aborted)
     assert.equal(s.sent.length,2)
@@ -1370,7 +1569,7 @@ test('delayed selection events preserve the prefix and next edit without revivin
   pushFrame(s.stream,ranged(3,2,'world'))
   await tick()
   for(const part of ['he','llo']){
-    const change={rangeOffset:offset,rangeLength:0,text:part}
+    const change={range:{start:{line:1}},rangeOffset:offset,rangeLength:0,text:part}
     text+=part
     doc.version++
     s.change({document:doc,contentChanges:[change]})
@@ -1399,7 +1598,7 @@ test('native Tab may replace a typed prefix with the whole suggestion, only an e
     const text=initial+whole.slice(6)
     doc.version++
     doc.offsetAt=()=>start+text.length
-    s.change({document:doc,contentChanges:[{rangeOffset:start,rangeLength:6,text}]})
+    s.change({document:doc,contentChanges:[{range:{start:{line:1}},rangeOffset:start,rangeLength:6,text}]})
     s.select({textEditor:editor})
     await wait(8)
     if(initial==='--rele') assert.equal(s.inlineItems()[0].insertText,'\nnext')

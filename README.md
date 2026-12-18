@@ -1,33 +1,60 @@
 # Cursor Tab
 
-Unofficial Cursor Tab integration for multiple IDEs.
+[简体中文](README.zh-CN.md) · [Download the VSIX](https://github.com/Issacy/cursor-tab/releases/download/v0.2.15/cursor-tab-0.2.15.vsix) · [Releases](https://github.com/Issacy/cursor-tab/releases)
 
-[简体中文](README.zh-CN.md)
+An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline completions with Tab, jump to the next edit in the same file, and review changes before applying them. Sign in through your browser with a Cursor account that has Tab access. You don't need the Cursor editor, a proxy, Java or Node.js to use the VSIX.
 
-**Experimental.** This first build targets desktop VS Code. It uses a browser to sign in and runs inside the extension host. You don't need Cursor, a proxy service, Java or a separate Node.js installation to use the VSIX. The protocol is unofficial. Live login and Tab access have not been verified. A successful login does not guarantee that Cursor will accept prediction requests.
+![VS Code showing a suggested multiline Bash edit beside the original line](docs/inline-edit.png)
 
-## Try it
+*Native edit preview in VS Code with a simulated suggestion. The preview uses VS Code's optional proposed API.*
 
-1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.15.vsix` from a local build.
-2. Open a code file in a trusted local folder. Run **Cursor Tab: Sign In via Browser** and approve the login. You can cancel it in VS Code.
-3. Click the status bar arrow labeled **Off** or run **Cursor Tab: Toggle Global Editor Suggestions**. Review the data notice. One confirmation enables suggestions across all trusted local projects, including future projects. The choice persists after restarts and updates. Turn it off with the same command.
-4. Type and pause for 350 ms or run **Cursor Tab: Request Suggestion**. For easier testing, turn on VS Code inline suggestions and pause other completion providers.
+## Get started
 
-| Suggestion | Action |
+**What gets sent to Cursor?** Each editor request includes the **entire active file, including unsaved changes**, its relative path, language and cursor position. Editor suggestions are off by default. Enabling them covers all trusted local projects, including future ones. Turn them off before editing sensitive code.
+
+1. Download [cursor-tab-0.2.15.vsix](https://github.com/Issacy/cursor-tab/releases/download/v0.2.15/cursor-tab-0.2.15.vsix). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
+2. Open a code file in a trusted local folder. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
+3. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
+4. Click **Off** beside the Cursor Tab icon in the status bar, or run **Cursor Tab: Toggle Global Editor Suggestions**. Review the prompt and enable suggestions. The setting persists across restarts and updates.
+5. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 350 ms, or run **Cursor Tab: Request Suggestion**.
+
+The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Remote windows, virtual workspaces and files outside a local project are unsupported.
+
+## Working with suggestions
+
+| When you see | What to do |
 | --- | --- |
-| Fill in the middle (FIM) | Tab accepts the ghost text. Typing a matching prefix or accepting a word or line keeps the remaining text and subsequent suggestions. |
-| Next edit suggestion (NES) | Tab jumps to the marker, then Tab applies the edit. You can also move directly to the target. |
-| Indentation | Tab indents in leading whitespace. Use Ctrl+Alt+] (Cmd+Alt+] on macOS) to jump to or accept an NES there. An explicit jump arms Tab at the target. |
-| Review | With `inlineCompletionsAdditions` and inline suggestions enabled, VS Code previews changes directly in the editor. Otherwise, hover over the edit or jump to a long or multiline edit to compare the original and proposed code. Highlighting depends on the file language and theme. Each accepted edit can be undone separately. |
-| Dismiss | Escape cancels pending work, including the typing delay. Native suggestion lists and snippet navigation take priority. You can also run **Cursor Tab: Dismiss Suggestion**. |
+| Inline text at the cursor | Press **Tab** to accept it. Type a matching prefix or accept a word or line to keep the remaining suggestion. |
+| A change elsewhere in the file | Press **Tab** to jump to the edit, review it, then **Tab** to apply. If you're already at the edit, one press applies it. |
+| An edit while the cursor is in leading whitespace | **Tab** still indents. Press **Ctrl+Alt+]** (**Cmd+Alt+]** on macOS) to jump to or apply the edit. |
+| An unwanted suggestion | Press **Esc** to dismiss it or cancel a pending request. Undo each accepted edit separately. Suggestion lists and snippet navigation take priority. |
 
-A complete edit with an explicit range can appear while later edits are still arriving. Accepting it keeps the request open. Other changes or moving away discard pending suggestions. Deletions and text without a range wait for the full response. Accepted edits stay in the document if the stream fails. Predictions cover the active file. Once you accept the last edit and the stream ends, Cursor Tab immediately sends the updated file for one more prediction (logged as `continuation`). It never prefetches. If the response has no suggestions, it stops.
+A response can contain several edits. You can accept the first complete edit while others are still arriving. After you accept the last edit and the response finishes, the extension immediately requests one more prediction using the updated file. It stops if there is no suggestion. Moving away or typing something different discards pending edits.
 
-## Options
+Run **Cursor Tab: Options** to toggle editor suggestions, terminal suggestions, Copilot exclusion, API reminders or debug logging. Commands and menus support English and Simplified Chinese.
 
-Press Ctrl+Shift+P and run **Cursor Tab: Options**. Choose an item to toggle editor suggestions, terminal suggestions, Copilot exclusion, proposed API reminders or debug logging. The menu stays open and refreshes after each change. Press Escape to close it. The menu follows the VS Code display language (English or Simplified Chinese). The editor switch (`cursorTab.editor.enabled`) defaults to off. Signing out also turns it off. Remote workspaces and files outside local projects are excluded.
+## Optional VS Code APIs
 
-## Debug logging
+On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** later. With your consent the extension backs up the local VS Code installation's `product.json` in extension storage and adds its own entry for `inlineCompletionsAdditions` and `terminalCompletionProvider`. In the second dialog, choose **Quit VS Code** to close all windows, then launch VS Code again. Choose **Later** to keep working until your next full restart. An update may reset the grants. **Don't Ask Again** turns off `cursorTab.remindProposedApi`. On a read-only installation try launching with `code --enable-proposed-api=issacy.cursor-tab` after quitting. API availability varies by VS Code build.
+
+- **Native edit previews**. With `inlineCompletionsAdditions` and inline suggestions enabled, VS Code shows edits directly in the editor. Otherwise, hover over the edit to compare the original and proposed code. A popup opens when you jump to a long or multiline edit. Highlighting depends on the file language and theme.
+- **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions in the active project folder while editor suggestions are enabled. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
+- **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted local window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.
+
+Terminal requests send the current line **including arguments**, caret position and a synthetic shell filename/language. No terminal output, history or working directory is added. Only single-line insertions at the caret are offered. Lines starting with whitespace, lines over 512 UTF-16 units and common credential patterns are skipped. Filters can miss secrets. Turn off terminal suggestions before typing sensitive commands. Shell integration, network latency and model output affect availability.
+
+## Data and access
+
+No other files or edit history are attached. Files over 100,000 UTF-16 code units, plaintext, logs and several sensitive paths such as `.env`, `.ssh` and `*.key` are skipped. This filter cannot detect all secrets. Disable suggestions before opening sensitive code.
+
+Browser approval is polled for up to three minutes. The extension keeps the access token in VS Code SecretStorage and never reads a Cursor profile. **Cursor Tab: Sign Out Locally** removes the local token. It does not revoke a browser session. There is no automatic token refresh. If access is denied, suggestions pause. Check your account's Tab access and sign in again if needed.
+
+## Troubleshooting
+
+- **Command titles switch to English after an update.** On VS Code 1.151.0, restarting extensions after a VSIX upgrade can leave command titles in English. Run `Developer: Reload Window` from the Command Palette. You can also reload the window directly after installation.
+- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the file belongs to a trusted local project. Request a suggestion manually. Try pausing other completion providers.
+
+### Debug logging
 
 Run **Cursor Tab: Toggle Debug Logging** or select **Debug logging** in **Cursor Tab: Options**. The same action turns it off. Enabling opens **Output → Cursor Tab** immediately. **Cursor Tab: Show Debug Log** only opens the output. Logging applies only to this window and turns off on reload or restart. The previous setting `cursorTab.verbose` is ignored. Turning logging off leaves existing output intact.
 
@@ -38,21 +65,6 @@ The editor and terminal share an HTTP/2 connection for the same account in one w
 Match entries by request number. The caret and inclusive line spans are one-based. Parentheses show text lengths. Edit offsets are zero-based UTF-16 positions in each successive document. For example, `candidate=2 issue=overlap` indicates a conflicting second range. If a later range overlaps, extends past the document or lacks text, `fallback=caret` indicates that only verified consecutive insertions starting at the caret are offered. The rest are discarded. `inline-provided` records a handoff to VS Code. With the inline completions proposal enabled, `inline-shown` records VS Code reporting that it showed the suggestion.
 
 Logs omit source, paths, commands, suggestion contents, tokens and raw errors. Turning logging off stops new entries without erasing prior output.
-
-## Optional VS Code APIs
-
-On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** later. With your consent the extension backs up the local VS Code installation's `product.json` in extension storage and adds its own entry for `inlineCompletionsAdditions` and `terminalCompletionProvider`. In the second dialog, choose **Quit VS Code** to close all windows, then launch VS Code again. Choose **Later** to keep working until your next full restart. An update may reset the grants. **Don't Ask Again** turns off `cursorTab.remindProposedApi`. On a read-only installation try launching with `code --enable-proposed-api=issacy.cursor-tab` after quitting. API availability varies by VS Code build.
-
-- **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions in the active project folder while editor suggestions are enabled. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
-- **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted local window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.
-
-Terminal requests send the current line **including arguments**, caret position and a synthetic shell filename/language. No terminal output, history or working directory is added. Only single-line insertions at the caret are offered. Lines starting with whitespace, lines over 512 UTF-16 units and common credential patterns are skipped. Filters can miss secrets. Turn off terminal suggestions before typing sensitive commands. Shell integration, network latency and model output affect availability.
-
-## Data and access
-
-While editor suggestions are enabled, each editor prediction sends the active file's **full text including unsaved changes**, relative path, language and caret position to Cursor. No other files or edit history are attached. Files over 100,000 UTF-16 code units, plaintext, logs and several sensitive paths such as `.env`, `.ssh` and `*.key` are skipped. This filter cannot detect all secrets. Disable suggestions before opening sensitive code.
-
-Browser approval is polled for up to three minutes. The extension keeps the access token in VS Code SecretStorage and never reads a Cursor profile. **Cursor Tab: Sign Out Locally** removes the local token. It does not revoke a browser session. There is no automatic token refresh. If access is denied, suggestions pause. Check your account's Tab access and sign in again if needed.
 
 ## Build
 

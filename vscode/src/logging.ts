@@ -4,7 +4,8 @@ export type DecodeIssue = 'missing-text' | 'candidate-limit' | 'size-limit' | 'a
     | 'invalid-json' | 'frame-shape' | 'flag-type' | 'server-error' | 'nested-edit' | 'missing-range'
     | 'duplicate-range' | 'range-type' | 'text-type' | 'truncated-frame' | 'unclosed-edit' | 'missing-end';
 
-type Origin = 'auto' | 'manual' | 'terminal';
+export type EditorOrigin = 'auto' | 'manual' | 'continuation';
+type Origin = EditorOrigin | 'terminal';
 type Outcome = 'cancelled' | 'stale' | 'timeout' | 'denied' | 'failed' | 'inline' | 'next-edit'
     | 'terminal-suggestion' | 'terminal-filtered' | 'no-frames' | 'no-text' | 'cursor-only'
     | 'empty-text' | 'unchanged' | 'disabled' | 'outside-project' | 'selection'

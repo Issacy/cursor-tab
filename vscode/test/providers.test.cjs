@@ -672,7 +672,7 @@ test('a known conflict retracts a pending replacement before the stream ends',as
   assert.match(s.output.at(-1),/issue=overlap fallback=none/)
 })
 
-test('typing a prefix and accepting another word keeps the streamed queue and does not request again',async()=>{
+test('a partial acceptance preserves the queue and only the last edit triggers a continuation',async()=>{
   const s=await streamingEditor()
   pushFrame(s.stream,ranged(2,2,'--release --verbose'))
   await tick()
@@ -687,10 +687,80 @@ test('typing a prefix and accepting another word keeps the streamed queue and do
   s.insert('--verbose')
   await wait(5)
   assert.equal(s.inlineItems()[0].insertText,'\nnext')
+  assert.equal(s.sent.length,1)
+  s.deferred=false
+  s.frames=[[2,{}]]
   s.insert('\nnext')
+  await tick()
+  assert.equal(s.sent.length,2)
+  assert.ok(s.sent[1].contents.endsWith('--release --verbose\nnext'))
+  await wait(380)
+  assert.equal(s.sent.length,2)
+  assert.equal(s.inlineItems().length,0)
+})
+
+test('early acceptance waits for stream success, then continues once for each full acceptance',async()=>{
+  const s=await streamingEditor()
+  pushFrame(s.stream,ranged(2,2,'hello'))
+  await tick()
+  s.insert('hello')
   await wait(380)
   assert.equal(s.sent.length,1)
-  assert.equal(s.inlineItems().length,0)
+  s.deferred=false
+  s.frames=[[0,{text:'world'}],[2,{}]]
+  pushFrame(s.stream,{},2)
+  s.stream.push(null)
+  await s.requestDone
+  await tick()
+  assert.equal(s.sent.length,2)
+  assert.ok(s.sent[1].contents.endsWith('hello'))
+  assert.equal(s.inlineItems()[0].insertText,'world')
+  s.insert('wo')
+  await tick()
+  assert.equal(s.sent.length,2)
+  s.frames=[[2,{}]]
+  s.insert('rld')
+  await tick()
+  assert.equal(s.sent.length,3)
+  assert.ok(s.sent[2].contents.endsWith('helloworld'))
+  assert.equal(s.output.filter(x=>x.includes('continuation start')).length,2)
+})
+
+test('no continuation after a truncated response even if the preview was accepted',async()=>{
+  const s=await streamingEditor()
+  pushFrame(s.stream,ranged(2,2,'hello'))
+  await tick()
+  s.insert('hello')
+  s.stream.push(null)
+  await s.requestDone
+  await tick()
+  assert.equal(s.sent.length,1)
+  assert.match(s.output.at(-1),/issue=missing-end/)
+})
+
+test('dismiss, undo or typing cancel a continuation and only typing schedules a debounced request',async()=>{
+  const states=await Promise.all(['dismiss','undo','type'].map(async action=>{
+    const s=await streamingEditor()
+    pushFrame(s.stream,ranged(2,2,'hello'))
+    pushFrame(s.stream,{},2)
+    s.stream.push(null)
+    await s.requestDone
+    s.insert('hello')
+    await tick()
+    assert.equal(s.sent.length,2)
+    const signal=s.signal
+    if(action==='dismiss')await s.command('dismiss')
+    if(action==='undo')s.change({document:s.vscode.window.activeTextEditor.document,reason:1,
+      contentChanges:[{rangeOffset:s.sent[0].contents.length,rangeLength:5,text:''}]})
+    if(action==='type')s.insert('!')
+    assert.ok(signal.aborted)
+    assert.equal(s.sent.length,2)
+    return s
+  }))
+  await wait(400)
+  assert.deepEqual(states.map(s=>s.sent.length),[2,2,3])
+  assert.ok(states[2].sent[2].contents.endsWith('hello!'))
+  await states[2].command('dismiss')
 })
 
 test('new requests hide stale native inline items before triggering a replacement',async()=>{

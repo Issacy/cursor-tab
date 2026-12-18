@@ -1,6 +1,6 @@
 import { createPreview } from './preview';
 import { Connections } from './connections';
-import { registerLogging, type Trace } from './logging';
+import { registerLogging, type EditorOrigin, type Trace } from './logging';
 import * as vs from 'vscode';
 import { hasApi, registerProposals } from './proposals';
 import { registerTerminal } from './terminal';
@@ -209,6 +209,10 @@ export function activate(context: vs.ExtensionContext) {
             present(editor, queue, trace);
         } else if (batch.done) {
             active = undefined;
+            if (batch.accepted) {
+                void request(editor, 'continuation');
+                return;
+            }
             update();
             setContext('active', false);
         }
@@ -268,8 +272,9 @@ export function activate(context: vs.ExtensionContext) {
         } catch { if (pending === p) clear(); }
     }
 
-    async function request(editor: vs.TextEditor, manual = false) {
-        const trace = log.begin(manual ? 'manual' : 'auto');
+    async function request(editor: vs.TextEditor, origin: EditorOrigin = 'auto') {
+        const manual = origin === 'manual';
+        const trace = log.begin(origin);
         const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor);
         if (reason) {
             trace?.finish(reason);
@@ -543,7 +548,7 @@ export function activate(context: vs.ExtensionContext) {
             void window.showInformationMessage(vs.l10n.t('Cursor Tab: Local session removed.'));
         }),
         commands.registerCommand('cursorTab.toggle', toggle),
-        commands.registerCommand('cursorTab.suggest', () => window.activeTextEditor && request(window.activeTextEditor, true)),
+        commands.registerCommand('cursorTab.suggest', () => window.activeTextEditor && request(window.activeTextEditor, 'manual')),
         commands.registerCommand('cursorTab.accept', accept),
         commands.registerCommand('cursorTab.dismiss', () => clear(true, 'dismissed')),
         workspace.onDidChangeWorkspaceFolders(() => clear(true)),

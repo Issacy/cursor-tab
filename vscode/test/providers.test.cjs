@@ -50,6 +50,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
     }},
     workspace:{
       isTrusted:host.trusted??true, getWorkspaceFolder:()=>({uri:{scheme:'file',toString:()=>'file:///demo'}}),
+      onDidOpenTextDocument:fn=>{state.open=fn;return event()},
       onDidChangeWorkspaceFolders:event,onDidChangeTextDocument:fn=>{state.change=fn;return event()},
       onDidChangeConfiguration:fn=>{events.on('config',fn);return {dispose:()=>events.off('config',fn)}},
       getConfiguration:()=>({
@@ -359,7 +360,7 @@ for (const [scheme,remoteName] of [['vscode-remote','ssh-remote'],['customfs',un
   })
 }
 
-test('loose and untitled buffers keep the VS Code path and support all languages',async()=>{
+test('manual suggestions keep the VS Code path in loose and untitled buffers across languages',async()=>{
   for(const [scheme,path,languageId] of [['file','/private/login.txt','plaintext'],['untitled','Untitled-1','log'],['vscode-remote','/home/user/app.cfg','dotenv']]){
     const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
     const doc=shellEditor(s)
@@ -370,8 +371,61 @@ test('loose and untitled buffers keep the VS Code path and support all languages
     await s.command('suggest')
     assert.equal(s.sent[0]?.relativeWorkspacePath,path)
     assert.equal(s.sent[0].languageId,languageId)
-    assert.ok(s.metadata.excludes.includes('github.copilot'))
+    if(languageId==='plaintext')assert.equal(s.metadata,undefined)
+    else assert.ok(s.metadata.excludes.includes('github.copilot'))
   }
+})
+
+test('language defaults match Copilot for automatic suggestions only',async()=>{
+  const setting=require('../package.json').contributes.configuration.properties['cursorTab.editor.enabledLanguages']
+  assert.deepEqual(setting.default,{'*':true,plaintext:false,markdown:false,scminput:false})
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+  const doc=shellEditor(s)
+  let armed=false
+  s.vscode.commands.executeCommand=(cmd,key,value)=>{if(key==='cursorTab.active')armed=value}
+  s.vscode.window.showInformationMessage=()=>assert.fail('unexpected prompt')
+  await s.command('toggleLog')
+  for (const language of ['plaintext','markdown','scminput']) {
+    doc.languageId=language
+    s.open(doc)
+    s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+    assert.equal(armed,false)
+    assert.equal(s.metadata,undefined)
+    assert.match(s.output.at(-1),/auto result=language .*cursorTab.editor.enabledLanguages/)
+    const count=s.sent.length
+    await s.command('suggest')
+    assert.equal(s.sent.length,count+1)
+    assert.ok(s.inline.provideInlineCompletionItems(doc,s.vscode.window.activeTextEditor.selection.active)[0])
+    await s.command('dismiss')
+  }
+  doc.languageId='shellscript'
+  s.open(doc)
+  assert.ok(s.metadata)
+  s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  await wait(420)
+  assert.equal(s.sent.at(-1).languageId,'shellscript')
+})
+
+test('language overrides beat the wildcard, update live and do not suppress manual requests',async()=>{
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,'editor.enabledLanguages':{'*':false,plaintext:true}})
+  const doc=shellEditor(s)
+  const type=()=>s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  type()
+  assert.equal(s.metadata,undefined)
+  doc.languageId='plaintext'
+  s.open(doc)
+  type()
+  await wait(420)
+  assert.equal(s.sent.length,1)
+  assert.ok(s.metadata)
+  await s.vscode.workspace.getConfiguration().update('editor.enabledLanguages',{'*':true,plaintext:false})
+  assert.equal(s.metadata,undefined)
+  type()
+  await wait(420)
+  assert.equal(s.sent.length,1)
+  doc.uri.path='/private/.env'
+  await s.command('suggest')
+  assert.equal(s.sent.length,1)
 })
 
 test('loose edits debounce normally and changing exclusions cancels work',async()=>{
@@ -801,7 +855,7 @@ function pushFrame(stream,obj,flag=0) {
 const ranged=(start,end,text)=>({rangeToReplace:{startLineNumber:start,endLineNumberInclusive:end},text,doneEdit:true})
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 
-async function streamingEditor() {
+async function streamingEditor(languageId='shellscript') {
   const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
   const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
   let source=doc.getText(),offset=source.length
@@ -819,10 +873,27 @@ async function streamingEditor() {
   s.move=()=>{offset--;s.select({textEditor:editor})}
   s.deferred=true
   await s.command('toggleLog')
+  doc.languageId=languageId
   s.requestDone=s.command('suggest')
   await tick()
   return s
 }
+
+test('manual edits in a disabled language can be accepted without auto continuation or stale Escape',async()=>{
+  const s=await streamingEditor('markdown')
+  let armed=true
+  s.vscode.commands.executeCommand=(cmd,key,value)=>{if(key==='cursorTab.active')armed=value}
+  pushFrame(s.stream,ranged(2,2,'hello'))
+  pushFrame(s.stream,{},2)
+  s.stream.push(null)
+  await s.requestDone
+  assert.equal(s.inlineItems()[0].insertText,'hello')
+  s.insert('hello')
+  await wait(10)
+  assert.equal(s.sent.length,1)
+  assert.equal(armed,false)
+  assert.match(s.output.join(' '),/continuation result=language/)
+})
 
 test('complete edits stream before end, accepting early preserves the next prediction exactly once',async()=>{
   const s=await streamingEditor()

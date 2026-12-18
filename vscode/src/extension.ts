@@ -193,11 +193,17 @@ export function activate(context: vs.ExtensionContext) {
         return workspace.asRelativePath(doc.uri, false).replace(/\\/g, '/');
     }
 
-    function documentSkipReason(doc: vs.TextDocument) {
+    function automaticSuggestionsEnabled(languageId: string) {
+        const languages = config().get<Record<string, boolean>>('editor.enabledLanguages', {});
+        return (languages[languageId] ?? languages['*']) !== false;
+    }
+
+    function documentSkipReason(doc: vs.TextDocument, automatic = false) {
         if (!workspace.isTrusted) return 'untrusted';
         if (!editorEnabled()) return 'disabled';
         if (loginState !== 'ready') return loginState === 'missing' ? 'signed-out' : loginState;
         if (doc.isClosed) return 'inactive';
+        if (automatic && !automaticSuggestionsEnabled(doc.languageId)) return 'language';
         if (exclusions.length && doc.uri.path) {
             const path = documentPath(doc);
             if (exclusions.some(rule => rule.match(path))) return 'protected-file';
@@ -207,8 +213,8 @@ export function activate(context: vs.ExtensionContext) {
         if (limit > 0 && doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end) > limit) return 'size';
     }
 
-    function skipReason(editor: vs.TextEditor) {
-        return documentSkipReason(editor.document) ??
+    function skipReason(editor: vs.TextEditor, automatic = false) {
+        return documentSkipReason(editor.document, automatic) ??
             (editor.selections.length !== 1 || !editor.selection.isEmpty ? 'selection' : undefined);
     }
 
@@ -355,9 +361,10 @@ export function activate(context: vs.ExtensionContext) {
     async function request(editor: vs.TextEditor, origin: EditorOrigin = 'auto') {
         const manual = origin === 'manual';
         const trace = log.begin(origin);
-        const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor);
+        const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor, !manual);
         if (reason) {
             trace?.finish(reason);
+            if (origin === 'continuation') setContext('active', false);
             return;
         }
         clear(true, 'superseded');
@@ -373,7 +380,7 @@ export function activate(context: vs.ExtensionContext) {
             const token = await readToken();
             if (!token || active !== batch) return trace?.failure(signal, false);
             if (doc.version !== version || editor !== window.activeTextEditor ||
-                !editor.selection.active.isEqual(pos) || !eligible(editor)) {
+                !editor.selection.active.isEqual(pos) || skipReason(editor, !manual)) {
                 trace?.finish('stale');
                 return clear(true);
             }
@@ -501,7 +508,7 @@ export function activate(context: vs.ExtensionContext) {
             }
         }
         clear(p?.kind === 'edit', 'document-changed');
-        const skip = documentSkipReason(event.document);
+        const skip = documentSkipReason(event.document, true);
         if (skip) {
             log.begin('auto')?.finish(skip);
             return;
@@ -602,7 +609,7 @@ export function activate(context: vs.ExtensionContext) {
     function refreshInline() {
         const doc = window.activeTextEditor?.document;
         const uri = doc && canUseInlineEdits && config().get('excludeCopilot', true) &&
-            !documentSkipReason(doc) ? doc.uri : undefined;
+            !documentSkipReason(doc, true) ? doc.uri : undefined;
         const root = uri && workspace.getWorkspaceFolder(uri)?.uri;
         const key = root?.toString() ?? uri?.scheme;
         if (inline && key === exclusionTarget) return;
@@ -635,6 +642,7 @@ export function activate(context: vs.ExtensionContext) {
             const patternsChanged = event.affectsConfiguration('cursorTab.editor.excludeGlobs');
             if (patternsChanged) exclusions = readExclusions();
             if (patternsChanged || event.affectsConfiguration('cursorTab.editor.maxFileChars') ||
+                event.affectsConfiguration('cursorTab.editor.enabledLanguages') ||
                 event.affectsConfiguration('cursorTab.editor.enabled')) {
                 clear(true, 'settings-changed');
             } else if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
@@ -661,6 +669,10 @@ export function activate(context: vs.ExtensionContext) {
         commands.registerCommand('cursorTab.accept', accept),
         commands.registerCommand('cursorTab.dismiss', () => clear(true, 'dismissed')),
         workspace.onDidChangeWorkspaceFolders(() => clear(true)),
+        workspace.onDidOpenTextDocument(doc => {
+            // VS Code reopens the document when its language mode changes.
+            if (doc === window.activeTextEditor?.document) clear(true, 'editor-changed');
+        }),
         workspace.onDidChangeTextDocument(changed),
         window.onDidChangeActiveTextEditor(() => clear(false, 'editor-changed')),
         window.onDidChangeTextEditorSelection(selectionChanged),

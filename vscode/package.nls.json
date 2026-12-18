@@ -18,6 +18,7 @@
   "config.editor.enabled": "**Global editor suggestions** Enable in all trusted windows, including standalone and untitled files. Each request sends the full text including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position to Cursor. Disable before editing secrets.",
   "command.showLog": "Show Debug Log",
   "command.toggleLog": "Toggle Debug Logging",
+  "config.editor.enabledLanguages": "**Automatic suggestions by language** Controls inline and next edit suggestions by VS Code language ID. A specific ID overrides `*`. Manual requests ignore this setting.",
   "config.editor.excludeGlobs": "**Excluded files** Glob patterns for VS Code paths. Use `**/` to match in any directory. Set to an empty list to allow all files.",
   "config.editor.maxFileChars": "**Maximum file length** Skip files longer than this many UTF-16 code units. Set to 0 for no limit. Editor requests include the entire file."
 }

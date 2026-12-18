@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -81,6 +81,20 @@
           "scope": "application",
           "default": false,
           "markdownDescription": "%config.editor.enabled%"
+        },
+        "cursorTab.editor.enabledLanguages": {
+          "type": "object",
+          "scope": "window",
+          "default": {
+            "*": true,
+            "plaintext": false,
+            "markdown": false,
+            "scminput": false
+          },
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "markdownDescription": "%config.editor.enabledLanguages%"
         },
         "cursorTab.editor.excludeGlobs": {
           "type": "array",

@@ -9,7 +9,7 @@ type Origin = EditorOrigin | 'terminal';
 type Outcome = 'cancelled' | 'stale' | 'timeout' | 'denied' | 'failed' | 'inline' | 'next-edit'
     | 'terminal-suggestion' | 'terminal-filtered' | 'no-frames' | 'no-text' | 'cursor-only'
     | 'empty-text' | 'unchanged' | 'disabled' | 'untrusted' | 'selection' | 'checking' | 'signed-out' | 'unavailable'
-    | 'protected-file' | 'size' | 'inactive' | 'terminal-input' | 'undo-redo' | 'multi-change';
+    | 'language' | 'protected-file' | 'size' | 'inactive' | 'terminal-input' | 'undo-redo' | 'multi-change';
 
 // Only local labels and counters cross the output boundary. Never stringify a frame or error.
 export class Trace {
@@ -115,6 +115,7 @@ export class Trace {
     }
 
     finish(outcome: Outcome) {
+        if (outcome === 'language') this.detail = ' setting=cursorTab.editor.enabledLanguages';
         if (outcome === 'size') this.detail = ' setting=cursorTab.editor.maxFileChars';
         if (outcome === 'protected-file') this.detail = ' setting=cursorTab.editor.excludeGlobs';
         this.write(`result=${outcome} stage=${this.stage} ms=${Math.round(performance.now() - this.started)}` +

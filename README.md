@@ -24,6 +24,8 @@ The extension uses an unofficial protocol. A successful login does not guarantee
 
 ## Working with suggestions
 
+`cursorTab.editor.enabledLanguages` controls automatic inline and next edit suggestions independently of GitHub Copilot. The defaults are `{ "*": true, "plaintext": false, "markdown": false, "scminput": false }`. A specific VS Code language ID overrides `*`. **Cursor Tab: Request Suggestion** bypasses only the language setting. After you accept the last edit, automatic predictions resume only in enabled languages.
+
 | When you see | What to do |
 | --- | --- |
 | Inline text at the cursor | Press **Tab** to accept it. Type a matching prefix or accept a word or line to keep the remaining suggestion. |
@@ -47,7 +49,7 @@ Terminal requests send the current line **including arguments**, caret position 
 
 ## Data and access
 
-No other files or edit history are attached. All editor languages are eligible. The user setting `cursorTab.editor.maxFileChars` defaults to 1,000,000 UTF-16 code units, including line endings. Longer documents are skipped. Set it to `0` to remove the limit. Highlighting settings and line count have no effect.
+No other files or edit history are attached. The user setting `cursorTab.editor.maxFileChars` defaults to 1,000,000 UTF-16 code units, including line endings. Longer documents are skipped. Set it to `0` to remove the limit. Highlighting settings and line count have no effect.
 
 The user setting `cursorTab.editor.excludeGlobs` defaults to `**/.env*`, `**/*.pem`, `**/*.key`, `**/*.cert`, `**/*.crt`, `**/.dev.vars` and `**/secrets.yml`. Your list replaces these patterns immediately. Set it to `[]` to disable file exclusions. Patterns match the path returned by VS Code. Files such as SSH private keys may fall outside the defaults.
 
@@ -56,7 +58,7 @@ Browser approval is polled for up to three minutes. The extension keeps the acce
 ## Troubleshooting
 
 - **Command titles switch to English after an update.** On VS Code 1.151.0, restarting extensions after a VSIX upgrade can leave command titles in English. Run `Developer: Reload Window` from the Command Palette. You can also reload the window directly after installation.
-- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the window is trusted. Turn on debug logging and request a suggestion. Skips appear only in the log. Look for `result=protected-file` for a matching exclusion pattern or `result=size` for a document over the limit. Try pausing other completion providers.
+- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the window is trusted. Turn on debug logging, type in the editor and pause. A manual request bypasses the language setting. Skips appear only in the log. Look for `result=language` for a disabled language, `result=protected-file` for a matching exclusion pattern or `result=size` for a document over the limit. Try pausing other completion providers.
 
 ### Debug logging
 

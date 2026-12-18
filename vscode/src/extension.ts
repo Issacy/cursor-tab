@@ -1,3 +1,4 @@
+import { registerLogging } from './logging';
 import * as vs from 'vscode';
 import { hasApi, registerProposals } from './proposals';
 import { registerTerminal } from './terminal';
@@ -23,28 +24,32 @@ export function activate(context: vs.ExtensionContext) {
         backgroundColor: new vs.ThemeColor('diffEditor.removedTextBackground'),
         after: { color: new vs.ThemeColor('editorGhostText.foreground'), margin: '0 0 0 1em' }
     });
-    let enabledFolder: string | undefined;
+    const log = registerLogging(context);
+    const config = () => workspace.getConfiguration('cursorTab');
+    let session = new AbortController();
+    const editorEnabled = () => !session.signal.aborted && config().get<boolean>('editor.enabled', false) === true;
+    const setEnabled = (value: boolean) => config().update('editor.enabled', value, vs.ConfigurationTarget.Global);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: AbortController | undefined;
     let signingIn: AbortController | undefined;
     let pending: Pending | undefined;
     let blocked = false;
     registerProposals(context);
-    const terminal = registerTerminal(context, secret, accessDenied);
+    const terminal = registerTerminal(context, secret, accessDenied, log, () => session.signal);
 
     function accessDenied() {
-        enabledFolder = undefined;
         terminal.pause();
-        clear(true);
         blocked = true;
-        update(vs.l10n.t('Access denied'));
+        clear(true);
         void window.showErrorMessage(vs.l10n.t('Cursor Tab: Session expired or Tab access denied. Suggestions paused. Sign in again or check account access.'));
     }
 
-    function update(message = enabledFolder ? vs.l10n.t('On') : vs.l10n.t('Off')) {
+    function update(message?: string) {
+        message ??= blocked ? vs.l10n.t('Access denied')
+            : editorEnabled() && !vs.env.remoteName ? vs.l10n.t('On') : vs.l10n.t('Off');
         status.text = '$(cursor-tab-mark) ' + message;
         status.accessibilityInformation = { label: 'Cursor Tab, ' + message };
-        status.tooltip = 'Cursor Tab · ' + vs.l10n.t('Toggle suggestions for the current folder');
+        status.tooltip = 'Cursor Tab · ' + vs.l10n.t('Toggle editor suggestions for all trusted local projects');
         status.command = 'cursorTab.toggle';
         status.show();
     }
@@ -66,22 +71,28 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     function folder(editor?: vs.TextEditor) {
-        if (!workspace.isTrusted || !editor || editor.document.uri.scheme !== 'file') return;
+        if (!workspace.isTrusted || vs.env.remoteName || !editor || editor.document.uri.scheme !== 'file') return;
         return workspace.getWorkspaceFolder(editor.document.uri)?.uri.toString();
     }
 
-    function eligible(editor: vs.TextEditor) {
+    function skipReason(editor: vs.TextEditor) {
         const doc = editor.document;
-        if (!enabledFolder || folder(editor) !== enabledFolder || doc.isClosed ||
-            editor.selections.length !== 1 || !editor.selection.isEmpty ||
-            ['plaintext', 'log', 'dotenv'].includes(doc.languageId) ||
-            doc.lineCount > maxChars || doc.getText().length > maxChars) return false;
+        if (!editorEnabled() || blocked) return 'disabled';
+        if (!folder(editor)) return 'outside-project';
+        if (doc.isClosed) return 'inactive';
+        if (editor.selections.length !== 1 || !editor.selection.isEmpty) return 'selection';
+        if (['plaintext', 'log', 'dotenv'].includes(doc.languageId)) return 'language';
+        if (doc.lineCount > maxChars || doc.getText().length > maxChars) return 'size';
         const path = doc.uri.path;
-        return !/(^|\/)(\.git|\.ssh|\.aws|\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials)(\/|$)|\.(pem|key|pfx|p12|kdbx)$/i.test(path);
+        if (/(^|\/)(\.git|\.ssh|\.aws|\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials)(\/|$)|\.(pem|key|pfx|p12|kdbx)$/i.test(path)) return 'protected-file';
+    }
+
+    function eligible(editor: vs.TextEditor) {
+        return !skipReason(editor);
     }
 
     async function signIn() {
-        if (signingIn) return;
+        if (signingIn || session.signal.aborted) return;
         const controller = signingIn = new AbortController();
         try {
             await window.withProgress({
@@ -97,8 +108,8 @@ export function activate(context: vs.ExtensionContext) {
                     if (!controller.signal.aborted) {
                         terminal.resume();
                         blocked = false;
-                        update();
-                        void window.showInformationMessage(vs.l10n.t('Cursor Tab: Signed in. Toggle suggestions in a trusted folder to try Tab access.'));
+                        clear();
+                        void window.showInformationMessage(vs.l10n.t('Cursor Tab: Signed in.'));
                     }
                 } finally { listener.dispose(); }
             });
@@ -108,23 +119,24 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     async function toggle() {
-        if (enabledFolder) {
-            enabledFolder = undefined;
-            clear(true);
+        const signal = session.signal;
+        if (signal.aborted) return;
+        if (editorEnabled()) {
+            await setEnabled(false);
             return;
         }
-        const root = folder(window.activeTextEditor);
-        if (!root) return window.showInformationMessage(vs.l10n.t('Open a file in a trusted local folder first.'));
-        if (!await context.secrets.get(secret)) return signIn();
+        if (!workspace.isTrusted || vs.env.remoteName) {
+            return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted local window first.'));
+        }
+        const signedIn = !!await context.secrets.get(secret);
+        if (signal.aborted) return;
+        if (!signedIn) return signIn();
         const choice = await window.showWarningMessage(
-            vs.l10n.t('Enable Cursor Tab for this session?'),
-            { modal: true, detail: vs.l10n.t('Eligible files in {0} will send their full text, relative path, language and cursor position to Cursor as you type. Unsaved changes are included. Disable before editing secrets.', vs.Uri.parse(root).fsPath) },
+            vs.l10n.t('Enable Cursor Tab for all trusted local projects?'),
+            { modal: true, detail: vs.l10n.t('Cursor receives full file text including unsaved changes, relative paths, language and cursor position as you edit. This stays on across restarts. Turn it off before editing secrets.') },
             vs.l10n.t('Enable')
         );
-        if (choice !== vs.l10n.t('Enable') || folder(window.activeTextEditor) !== root) return;
-        blocked = false;
-        enabledFolder = root;
-        clear();
+        if (!signal.aborted && choice === vs.l10n.t('Enable')) await setEnabled(true);
     }
 
     function present(editor: vs.TextEditor, queue: Edit[], acceptedEnd?: number) {
@@ -174,7 +186,10 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     async function request(editor: vs.TextEditor, manual = false) {
-        if (editor !== window.activeTextEditor || !eligible(editor)) {
+        const trace = log.begin(manual ? 'manual' : 'auto');
+        const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor);
+        if (reason) {
+            trace?.finish(reason);
             if (manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: Enable suggestions and select a supported local code file.'));
             return;
         }
@@ -186,20 +201,28 @@ export function activate(context: vs.ExtensionContext) {
         try {
             const token = await context.secrets.get(secret);
             if (!token) throw new TabDenied();
-            if (active !== controller) return;
+            if (active !== controller) return trace?.finish('cancelled');
             if (doc.version !== version || editor !== window.activeTextEditor ||
-                !editor.selection.active.isEqual(pos) || !eligible(editor)) return clear(true);
+                !editor.selection.active.isEqual(pos) || !eligible(editor)) {
+                trace?.finish('stale');
+                return clear(true);
+            }
             const queue = await predict({
                 path: workspace.asRelativePath(doc.uri, false).replace(/\\/g, '/'),
                 language: doc.languageId, text: doc.getText(), line: pos.line, column: pos.character,
                 offset: doc.offsetAt(pos)
-            }, token, signal);
-            if (active !== controller || doc.version !== version || !editor.selection.active.isEqual(pos)) return;
+            }, token, signal, trace);
+            if (active !== controller) return trace?.finish('cancelled');
+            if (doc.version !== version || !editor.selection.active.isEqual(pos)) return trace?.finish('stale');
             active = undefined;
             update();
-            if (queue.length) present(editor, queue);
-            else if (manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: No edit suggested.'));
+            if (queue.length) {
+                present(editor, queue);
+                trace?.finish(pending?.queue !== queue ? 'stale' : pending.inline ? 'inline' : 'next-edit');
+            } else trace?.empty();
+            if (!queue.length && manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: No edit suggested.'));
         } catch (error) {
+            trace?.failure(signal, error instanceof TabDenied);
             if (active !== controller) return;
             active = undefined;
             if (error instanceof TabDenied) {
@@ -217,7 +240,7 @@ export function activate(context: vs.ExtensionContext) {
         const p = pending;
         const [change] = event.contentChanges;
         clear();
-        if (!enabledFolder || event.reason || event.contentChanges.length !== 1) return;
+        if (!editorEnabled() || blocked || event.reason || event.contentChanges.length !== 1) return;
         const edit = p?.queue[0];
         if (p && edit && p.editor === editor && event.document.version === p.version + 1 &&
             change.rangeOffset === edit.start && change.rangeLength === edit.end - edit.start &&
@@ -248,8 +271,8 @@ export function activate(context: vs.ExtensionContext) {
     let canExclude = hasApi(context, 'inlineCompletionsAdditions');
 
     function refreshInline() {
-        const root = enabledFolder && canExclude && workspace.getConfiguration('cursorTab').get('excludeCopilot', true)
-            ? enabledFolder : undefined;
+        const root = editorEnabled() && !blocked && canExclude && config().get('excludeCopilot', true)
+            ? folder(window.activeTextEditor) : undefined;
         if (inline && root === excludedFolder) return;
         inline?.dispose();
         excludedFolder = root;
@@ -273,30 +296,33 @@ export function activate(context: vs.ExtensionContext) {
     context.subscriptions.push(status, decoration,
         { dispose() { inline?.dispose(); } },
         workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
+            if (event.affectsConfiguration('cursorTab.editor.enabled')) {
+                if (!editorEnabled()) blocked = false;
+                clear(true);
+            } else if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
-        commands.registerCommand('cursorTab.options', () => showOptions(context, !!enabledFolder)),
+        commands.registerCommand('cursorTab.options', () => showOptions(context, editorEnabled())),
         commands.registerCommand('cursorTab.signIn', signIn),
         commands.registerCommand('cursorTab.signOut', async () => {
+            if (session.signal.aborted) return;
+            session.abort();
             signingIn?.abort();
             terminal.pause();
-            enabledFolder = undefined;
             clear(true);
-            await context.secrets.delete(secret);
+            const results = await Promise.allSettled([setEnabled(false), context.secrets.delete(secret)]);
+            session = new AbortController();
+            blocked = editorEnabled();
+            clear(true);
+            for (const result of results) if (result.status === 'rejected') throw result.reason;
             void window.showInformationMessage(vs.l10n.t('Cursor Tab: Local session removed.'));
         }),
         commands.registerCommand('cursorTab.toggle', toggle),
         commands.registerCommand('cursorTab.suggest', () => window.activeTextEditor && request(window.activeTextEditor, true)),
         commands.registerCommand('cursorTab.accept', accept),
         commands.registerCommand('cursorTab.dismiss', () => clear(true)),
-        workspace.onDidChangeWorkspaceFolders(event => {
-            if (event.removed.some(root => root.uri.toString() === enabledFolder)) {
-                enabledFolder = undefined;
-                clear(true);
-            }
-        }),
+        workspace.onDidChangeWorkspaceFolders(() => clear(true)),
         workspace.onDidChangeTextDocument(changed),
-        window.onDidChangeActiveTextEditor(() => { clear(); if (blocked) update(vs.l10n.t('Access denied')); }),
+        window.onDidChangeActiveTextEditor(() => clear()),
         window.onDidChangeTextEditorSelection(e => {
             if (e.textEditor !== window.activeTextEditor) return;
             if (active) clear();

@@ -8,9 +8,9 @@
 
 ## 使用方法
 
-1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.2.8.vsix`。
+1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.2.9.vsix`。
 2. 在受信任的本地文件夹中打开代码文件，运行 **Cursor Tab: 通过浏览器登录**，在浏览器中批准登录。等待期间可以在 VS Code 取消。
-3. 点击状态栏右侧标有「已关闭」的箭头图标，或运行 **Cursor Tab: 切换本次会话的编辑器补全**。阅读数据提示并确认后生效。当前窗口一次只启用一个文件夹，插件重启后默认关闭。
+3. 点击状态栏右侧标有「已关闭」的箭头图标，或运行 **Cursor Tab: 切换全局编辑器补全**。确认数据提示后，所有受信任的本地项目（包括以后打开的项目）都会开启补全。重启和更新后仍然生效，再次点击即可关闭。
 4. 输入后停顿 350 毫秒，或执行 **Cursor Tab: 请求补全**。测试时建议打开 VS Code 行内建议，并暂停其他补全插件。
 
 | 建议类型 | 操作 |
@@ -22,13 +22,23 @@
 
 ## 选项
 
-按 Ctrl+Shift+P，运行 **Cursor Tab: 选项**。菜单会显示编辑器补全、终端补全、排除 Copilot 补全和实验性 API 授权提醒的当前状态，选中一项即可切换。编辑器补全只对本次会话生效，其他三项会保留在用户设置中。菜单和命令跟随 VS Code 的显示语言，支持简体中文和英文。
+按 Ctrl+Shift+P，运行 **Cursor Tab: 选项**。菜单会显示编辑器补全、终端补全、排除 Copilot 补全、实验性 API 授权提醒和调试日志的当前状态，选中一项即可切换。编辑器补全（`cursorTab.editor.enabled`）默认关闭，退出登录时也会关闭。远程窗口和本地项目以外的文件不参与编辑器补全。菜单和命令跟随 VS Code 的显示语言，支持简体中文和英文。
+
+## 调试日志
+
+运行 **Cursor Tab: 显示调试日志** 并确认，或在 **Cursor Tab: 选项** 里打开「调试日志」。复现问题后查看「输出 → Cursor Tab」。用户设置 `cursorTab.verbose` 默认关闭，重启后保留。排查完成后可在选项中关闭，已有输出会保留。
+
+每次请求有独立编号，记录触发方式、耗时（毫秒）、可用的 HTTP 状态码、响应帧数、候选数量和实际编辑数。日志不记录源码、路径、命令内容、补全文本、凭据或原始错误信息。
+
+- `no-frames` 表示只收到了结束帧。`cursor-only` 表示有光标预测但没有编辑建议。`no-text` 表示收到了其他帧但没有补全文本。
+- `empty-text` 和 `unchanged` 表示文本为空或与原文一致，没有可应用的更改。
+- 请求失败时查看 `stage`。`inline` 表示已请求 VS Code 显示行内建议，实际显示还取决于编辑器。
 
 ## 可选的 VS Code API
 
 首次启动时选择 **启用**，也可以稍后运行 **Cursor Tab: 启用实验性 API**。确认后，插件会把安装目录中的 `product.json` 备份到扩展存储目录，为自身添加 `inlineCompletionsAdditions` 和 `terminalCompletionProvider` 两项授权。第二个弹窗中选择 **退出 VS Code** 会关闭全部窗口，之后请手动重新启动 VS Code。选择 **稍后** 可以继续工作，等下次完全退出再启动时生效。更新 VS Code 后可能需要重新授权。选 **不再提示** 可以关闭 `cursorTab.remindProposedApi`。如果安装目录只读，可完全退出后尝试通过 `code --enable-proposed-api=issacy.cursor-tab` 启动。不同版本的 VS Code 对实验性 API 的支持可能有差异。
 
-- **排除 Copilot**。获得行内补全 API 权限后，`cursorTab.excludeCopilot` 默认开启。当前会话启用编辑器补全的文件夹内会排除 Copilot 的行内补全和下一处编辑。关闭编辑器补全后解除排除，保留原有 Copilot 设置。
+- **排除 Copilot**。获得行内补全 API 权限后，`cursorTab.excludeCopilot` 默认开启。启用编辑器补全后，当前项目文件夹内会排除 Copilot 的行内补全和下一处编辑。关闭编辑器补全后解除排除，保留原有 Copilot 设置。
 - **终端补全**。默认关闭。登录后在受信任的本地窗口执行 **Cursor Tab: 切换终端补全**。它会切换用户设置 `cursorTab.terminal.enabled`，重启后保留，独立于编辑器开关。确保已开启 VS Code 的 Shell 集成和 `terminal.integrated.suggest.enabled`。新建集成 PowerShell 或 Bash 终端，输入 `git lo` 后按 Ctrl+Space，在原生建议列表里找 **Cursor Tab**，按 Tab 插入。执行前请检查整条命令。建议保持 `terminal.integrated.suggest.runOnEnter` 为 `never`，避免回车接受时直接执行。
 
 终端请求会发送**当前命令行及参数**、光标位置、模拟文件名和 Shell 语言，不额外附带终端输出、历史记录或工作目录。只展示光标处的单行插入建议。插件会跳过空白开头、超过 512 个 UTF-16 代码单元或命中常见凭据特征的输入。过滤可能漏掉敏感内容，输入密钥前请关闭终端补全。实际建议取决于 Shell 集成、网络延迟和模型返回结果。

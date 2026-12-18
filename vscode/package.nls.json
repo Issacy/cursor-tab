@@ -10,9 +10,12 @@
   "command.toggleTerminal": "Toggle Terminal Suggestions",
   "command.signIn": "Sign In via Browser",
   "command.signOut": "Sign Out Locally",
-  "command.toggle": "Toggle Suggestions for This Session",
+  "command.toggle": "Toggle Global Editor Suggestions",
   "command.suggest": "Request Suggestion",
   "command.accept": "Go to or Accept Next Edit",
   "command.dismiss": "Dismiss Suggestion",
-  "command.options": "Options"
+  "command.options": "Options",
+  "config.editor.enabled": "**Global editor suggestions** Enable for all trusted local projects across restarts. Cursor receives file contents including unsaved changes, relative paths, language and cursor position as you type. Turn off before editing secrets.",
+  "config.verbose": "**Debug logging** Log timings, response types, candidate counts and filtering reasons in Output → Cursor Tab. Excludes code, paths, command contents and credentials.",
+  "command.showLog": "Show Debug Log"
 }

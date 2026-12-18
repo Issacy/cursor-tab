@@ -8,9 +8,9 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Try it
 
-1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.8.vsix` from a local build.
+1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.9.vsix` from a local build.
 2. Open a code file in a trusted local folder. Run **Cursor Tab: Sign In via Browser** and approve the login. You can cancel it in VS Code.
-3. Click the arrow icon labeled **Off** on the right of the status bar or run **Cursor Tab: Toggle Suggestions for This Session**. Review the data notice before enabling it. Only one folder is enabled in the current window. Restarting the extension resets that choice.
+3. Click the status bar arrow labeled **Off** or run **Cursor Tab: Toggle Global Editor Suggestions**. Review the data notice. One confirmation enables suggestions across all trusted local projects, including future projects. The choice persists after restarts and updates. Turn it off with the same command.
 4. Type and pause for 350 ms or run **Cursor Tab: Request Suggestion**. For easier testing, turn on VS Code inline suggestions and pause other completion providers.
 
 | Suggestion | Action |
@@ -22,13 +22,21 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Options
 
-Press Ctrl+Shift+P and run **Cursor Tab: Options**. Choose an item to toggle editor suggestions, terminal suggestions, Copilot exclusion or proposed API reminders. The menu follows the VS Code display language (English or Simplified Chinese). Only the editor switch is scoped to the current session.
+Press Ctrl+Shift+P and run **Cursor Tab: Options**. Choose an item to toggle editor suggestions, terminal suggestions, Copilot exclusion, proposed API reminders or debug logging. The menu follows the VS Code display language (English or Simplified Chinese). The editor switch (`cursorTab.editor.enabled`) defaults to off. Signing out also turns it off. Remote workspaces and files outside local projects are excluded.
+
+## Debug logging
+
+Run **Cursor Tab: Show Debug Log** and confirm, or enable **Debug logging** under **Cursor Tab: Options**. Check **Output → Cursor Tab** after reproducing the issue. Toggle the option off when finished. The user setting `cursorTab.verbose` defaults to off and persists across restarts.
+
+Each request has a local number, trigger, elapsed milliseconds, HTTP status when available, frame counts, candidates and edits. `no-frames` means only the stream ending arrived. `cursor-only` indicates a cursor target without an edit. `no-text` indicates other frames without text. `empty-text` and `unchanged` indicate no applicable change. For failures check `stage`. An `inline` result means an inline suggestion was requested from VS Code. Display still depends on the editor.
+
+Logs omit source, paths, commands, suggestion contents, tokens and raw errors. Turning logging off stops new entries without erasing prior output.
 
 ## Optional VS Code APIs
 
 On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** later. With your consent the extension backs up the local VS Code installation's `product.json` in extension storage and adds its own entry for `inlineCompletionsAdditions` and `terminalCompletionProvider`. In the second dialog, choose **Quit VS Code** to close all windows, then launch VS Code again. Choose **Later** to keep working until your next full restart. An update may reset the grants. **Don't Ask Again** turns off `cursorTab.remindProposedApi`. On a read-only installation try launching with `code --enable-proposed-api=issacy.cursor-tab` after quitting. API availability varies by VS Code build.
 
-- **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions in the folder enabled in this session. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
+- **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions in the active project folder while editor suggestions are enabled. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
 - **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted local window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.
 
 Terminal requests send the current line **including arguments**, caret position and a synthetic shell filename/language. No terminal output, history or working directory is added. Only single-line insertions at the caret are offered. Lines starting with whitespace, lines over 512 UTF-16 units and common credential patterns are skipped. Filters can miss secrets. Turn off terminal suggestions before typing sensitive commands. Shell integration, network latency and model output affect availability.

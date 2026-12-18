@@ -4,14 +4,15 @@ import { hasApi } from './proposals';
 export async function showOptions(context: vs.ExtensionContext, editorEnabled: boolean) {
     const config = vs.workspace.getConfiguration('cursorTab');
     const state = (enabled: boolean) => enabled ? vs.l10n.t('On') : vs.l10n.t('Off');
-    const terminal = config.get<boolean>('terminal.enabled', false);
+    const terminal = config.get<boolean>('terminal.enabled', false) === true;
     const exclude = config.get<boolean>('excludeCopilot', true);
     const remind = config.get<boolean>('remindProposedApi', true);
+    const verbose = config.get<boolean>('verbose', false) === true;
     const items = [
         {
             label: vs.l10n.t('Editor suggestions'),
             description: state(editorEnabled),
-            detail: vs.l10n.t('For one folder in this window until the extension restarts.'),
+            detail: vs.l10n.t('Applies to all trusted local projects across restarts.'),
             run: () => vs.commands.executeCommand('cursorTab.toggle')
         },
         {
@@ -35,6 +36,15 @@ export async function showOptions(context: vs.ExtensionContext, editorEnabled: b
             description: state(remind),
             detail: vs.l10n.t('Prompt at startup when optional permissions are missing.'),
             run: () => config.update('remindProposedApi', !remind, vs.ConfigurationTarget.Global)
+        },
+        {
+            label: vs.l10n.t('Debug logging'),
+            description: state(verbose),
+            detail: vs.l10n.t('Show timing, response counts and outcomes in Output without file or command contents.'),
+            run: async () => {
+                await config.update('verbose', !verbose, vs.ConfigurationTarget.Global);
+                if (!verbose) await vs.commands.executeCommand('cursorTab.showLog');
+            }
         }
     ];
     const choice = await vs.window.showQuickPick(items, {

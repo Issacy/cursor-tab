@@ -1,3 +1,4 @@
+import type { Trace } from './logging';
 import { connect, constants } from 'node:http2';
 import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
 
@@ -23,7 +24,7 @@ export function planEdits(source: string, candidates: Candidate[], offset: numbe
     return plan.edits().map(({ start, end, text }) => ({ start, end, text }));
 }
 
-export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>): Promise<Candidate[]> {
+export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace): Promise<Candidate[]> {
     const edits: Candidate[] = [];
     let current: Candidate | undefined;
     const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -40,6 +41,7 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>): 
         hasText = inEdit = removeEol = false;
     }
     for await (const chunk of chunks) {
+        if (trace) trace.stage = 'decode';
         total += chunk.length;
         if (total > maxBytes) throw invalid();
         pending = Buffer.concat([pending, chunk]);
@@ -60,6 +62,7 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>): 
                 throw invalid();
             }
             if (flag === 2) { finished = true; continue; }
+            trace?.frame(msg);
             if (msg.beginEdit) {
                 if (current || inEdit) throw invalid();
                 inEdit = true;
@@ -82,13 +85,15 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>): 
             }
             if (msg.doneEdit) commit();
         }
+        if (trace) trace.stage = 'stream';
     }
+    if (trace) trace.stage = 'decode';
     if (pending.length || inEdit || !finished) throw invalid();
     commit();
     return edits;
 }
 
-export async function predict(doc: Snapshot, token: string, signal: AbortSignal): Promise<Edit[]> {
+export async function predict(doc: Snapshot, token: string, signal: AbortSignal, trace?: Trace): Promise<Edit[]> {
     signal.throwIfAborted();
     const data = Buffer.from(JSON.stringify({
         currentFile: {
@@ -99,6 +104,7 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal)
     }));
     const head = Buffer.alloc(5);
     head.writeUInt32BE(data.length, 1);
+    if (trace) trace.stage = 'request';
     const client = connect('https://api2.cursor.sh');
     const stop = () => client.destroy();
     client.on('error', stop);
@@ -111,12 +117,24 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal)
         }, { signal });
         stream.on('response', headers => {
             const status = Number(headers[constants.HTTP2_HEADER_STATUS]);
+            if (trace) trace.status = status;
             if (status !== 200) stream.destroy(status === 401 || status === 403 ? new TabDenied() : invalid());
         });
         stream.end(Buffer.concat([head, data]));
-        const edits = await decode(stream);
+        if (trace) trace.stage = 'stream';
+        const edits = await decode(stream, trace);
         signal.throwIfAborted();
-        return planEdits(doc.text, edits, doc.offset);
+        if (trace) {
+            trace.stage = 'plan';
+            trace.candidates = edits.length;
+            trace.emptyText = edits.every(item => !item.text);
+        }
+        const result = planEdits(doc.text, edits, doc.offset);
+        if (trace) {
+            trace.edits = result.length;
+            trace.stage = 'present';
+        }
+        return result;
     } finally {
         signal.removeEventListener('abort', stop);
         client.destroy();

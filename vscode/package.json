@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -50,7 +50,9 @@
     },
     "terminal": {
       "completionProviders": [
-        { "description": "%terminal.description%" }
+        {
+          "description": "%terminal.description%"
+        }
       ]
     },
     "configuration": {
@@ -73,6 +75,18 @@
           "scope": "application",
           "default": true,
           "markdownDescription": "%config.remindProposedApi%"
+        },
+        "cursorTab.editor.enabled": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "markdownDescription": "%config.editor.enabled%"
+        },
+        "cursorTab.verbose": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "markdownDescription": "%config.verbose%"
         }
       }
     },
@@ -81,6 +95,11 @@
         "command": "cursorTab.options",
         "category": "Cursor Tab",
         "title": "%command.options%"
+      },
+      {
+        "command": "cursorTab.showLog",
+        "category": "Cursor Tab",
+        "title": "%command.showLog%"
       },
       {
         "command": "cursorTab.enableProposedApi",

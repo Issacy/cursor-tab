@@ -10,9 +10,12 @@
   "command.toggleTerminal": "切换终端补全",
   "command.signIn": "通过浏览器登录",
   "command.signOut": "退出本地登录",
-  "command.toggle": "切换本次会话的编辑器补全",
+  "command.toggle": "切换全局编辑器补全",
   "command.suggest": "请求补全",
   "command.accept": "跳转到下一处编辑或接受修改",
   "command.dismiss": "取消建议",
-  "command.options": "选项"
+  "command.options": "选项",
+  "config.editor.enabled": "**全局编辑器补全** 在所有受信任的本地项目中开启，重启后保留。编辑时会向 Cursor 发送文件全文（含未保存的修改）、相对路径、语言和光标位置。处理敏感内容前请关闭。",
+  "config.verbose": "**调试日志** 在「输出 → Cursor Tab」记录耗时、响应类型、候选数量和过滤原因。不会记录代码、路径、命令内容或凭据。",
+  "command.showLog": "显示调试日志"
 }

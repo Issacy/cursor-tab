@@ -6,8 +6,8 @@ const {Readable} = require('node:stream')
 const {setTimeout: wait} = require('node:timers/promises')
 const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 
-function session(grants, root, messages = {}) {
-  const config = {remindProposedApi:false}
+function session(grants, root, messages = {}, initial = {}) {
+  const config = {remindProposedApi:false,...initial}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
   const state = {commands:{},sent:[],config,terminal}
   const event = () => ({dispose(){}})
@@ -17,6 +17,11 @@ function session(grants, root, messages = {}) {
     env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
     RelativePattern:class {constructor(root){this.root=root}}, Uri:{parse:v=>({fsPath:v})},
     window:{
+      createOutputChannel(name){
+        assert.equal(name,'Cursor Tab')
+        state.output=[]
+        return {appendLine:line=>state.output.push(line),show(){state.shown=true},dispose(){}}
+      },
       activeTerminal:terminal,activeTextEditor:{document:{uri:{scheme:'file'}}},
       showWarningMessage:async()=> 'Enable',showInformationMessage(){},showErrorMessage(){},
       createTextEditorDecorationType:event,createStatusBarItem:()=> (state.status={show(){}}),
@@ -51,7 +56,8 @@ function session(grants, root, messages = {}) {
         state.sent.push(JSON.parse(data.subarray(5)).currentFile)
         queueMicrotask(()=>{
           stream.emit('response',{':status':200})
-          for(const [flag,obj] of [[0,{text:'g --all'}],[2,{}]]) {
+          state.beforeFrames?.()
+          for(const [flag,obj] of state.frames ?? [[0,{text:'g --all'}],[2,{}]]) {
             const data=Buffer.from(JSON.stringify(obj))
             const head=Buffer.alloc(5)
             head[0]=flag
@@ -69,8 +75,9 @@ function session(grants, root, messages = {}) {
   const load=name=>name==='vscode'?vscode:name==='node:http2'?http:require(name)
   new Function('module','exports','require',body)(mod,mod.exports,load)
   state.vscode=vscode
+  let credential='fake'
   mod.exports.activate({globalStorageUri:{fsPath:root},subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
-    secrets:{get:async()=> 'fake',delete:async()=>{}}})
+    secrets:{get:async()=>credential,delete:async()=>{credential=undefined}}})
   state.command = key=>state.commands['cursorTab.'+key]()
   state.request = line=>state.provider.provideTerminalCompletions(terminal,
     {commandLine:line,cursorIndex:line.length},{isCancellationRequested:false,onCancellationRequested:event})
@@ -166,7 +173,7 @@ test('Simplified Chinese covers the manifest and preserves the command IDs',()=>
     assert.ok(en[key])
     assert.match(zh[key],/[\u4e00-\u9fff]/)
   }
-  assert.equal(manifest.contributes.commands.length,9)
+  assert.equal(manifest.contributes.commands.length,10)
   for(const cmd of manifest.contributes.commands) {
     assert.equal(cmd.title,'%command.'+cmd.command.slice('cursorTab.'.length)+'%')
   }
@@ -214,8 +221,8 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   const s=session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,zh)
   const ui=s.vscode.window
   const off=chinese?'已关闭':'Off',on=chinese?'已开启':'On'
-  const labels=chinese?['编辑器补全','终端补全','排除 Copilot 补全','实验性 API 授权提醒']:
-    ['Editor suggestions','Terminal suggestions','Exclude Copilot suggestions','Proposed API reminders']
+  const labels=chinese?['编辑器补全','终端补全','排除 Copilot 补全','实验性 API 授权提醒','调试日志']:
+    ['Editor suggestions','Terminal suggestions','Exclude Copilot suggestions','Proposed API reminders','Debug logging']
   let index=-1, choices, allow=false
   s.vscode.commands.executeCommand=async id=>s.commands[id]?.()
   ui.showWarningMessage=async()=>allow?(chinese?'启用':'Enable'):undefined
@@ -227,7 +234,7 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   }
   const pick=async n=>{index=n;await s.command('options')}
   await pick(-1)
-  assert.deepEqual(choices.map(i=>i.description),[off,off,on,off])
+  assert.deepEqual(choices.map(i=>i.description),[off,off,on,off,off])
   assert.deepEqual(s.config,{remindProposedApi:false})
   await pick(0)
   await pick(1)
@@ -241,8 +248,10 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   await pick(2)
   assert.equal(s.metadata,undefined)
   await pick(3)
+  await pick(4)
+  assert.equal(s.shown,true)
   await pick(-1)
-  assert.deepEqual(choices.map(i=>i.description),[on,on,off,on])
+  assert.deepEqual(choices.map(i=>i.description),[on,on,off,on,on])
   assert.equal(s.config.remindProposedApi,true)
   assert.equal(s.config.excludeCopilot,false)
 })
@@ -264,4 +273,135 @@ test('status bar uses the custom mark and keeps the extension name accessible',a
   assert.equal(png.readUInt32BE(20),256)
   const font=readFileSync(require.resolve('../'+icon.fontPath))
   assert.equal(font.readUInt32BE(0),0x10000)
+})
+
+function shellEditor(s) {
+  const doc = {
+    version:1,languageId:'shellscript',lineCount:2,uri:{scheme:'file',path:'/private/path.sh'},
+    getText:()=> '# secret_source\n', offsetAt:()=>16
+  }
+  const pos={line:1,character:0,isEqual:other=>other===pos}
+  s.vscode.window.activeTextEditor={document:doc,selections:[{}],selection:{active:pos,isEmpty:true},setDecorations(){}}
+  s.vscode.workspace.asRelativePath=()=> 'private/path.sh'
+  return doc
+}
+
+test('editor enablement survives reload, covers multiple roots and honors scope and sign out', async()=>{
+  const manifest=require('../package.json')
+  for(const key of ['cursorTab.editor.enabled','cursorTab.verbose']){
+    const setting=manifest.contributes.configuration.properties[key]
+    assert.equal(setting.default,false)
+    assert.equal(setting.scope,'application')
+  }
+  const first=session([])
+  await first.command('toggle')
+  const s=session([],undefined,{},first.config)
+  const doc=shellEditor(s)
+  s.frames=[[2,{}]]
+  assert.match(s.status.text,/On/)
+  await s.command('suggest')
+  s.vscode.workspace.getWorkspaceFolder=()=>({uri:'file:///other'})
+  await s.command('suggest')
+  assert.equal(s.sent.length,2)
+  s.vscode.env.remoteName='ssh-remote'
+  await s.command('suggest')
+  s.vscode.env.remoteName=undefined
+  s.vscode.workspace.isTrusted=false
+  await s.command('suggest')
+  s.vscode.workspace.isTrusted=true
+  doc.uri.path='/private/.env'
+  await s.command('suggest')
+  doc.uri.path='/private/path.sh'
+  s.vscode.workspace.getWorkspaceFolder=()=>undefined
+  await s.command('suggest')
+  assert.equal(s.sent.length,2)
+  await s.command('signOut')
+  assert.equal(s.config['editor.enabled'],false)
+  assert.match(s.status.text,/Off/)
+})
+
+test('verbose output separates empty responses, filtered edits, errors and inline handoff without data',async()=>{
+  const s=session([])
+  shellEditor(s)
+  await s.command('toggle')
+  s.frames=[[2,{}]]
+  await s.command('suggest')
+  assert.equal(s.output,undefined)
+  await s.vscode.workspace.getConfiguration().update('verbose',true)
+  await s.command('showLog')
+  assert.equal(s.shown,true)
+  const cases=[
+    [[],/result=no-frames .*http=200 frames=0/],
+    [[{arbitrary:'secret_field'}],/result=no-text .*other=1/],
+    [[{cursorPredictionTarget:{relativePath:'secret_path'}}],/result=cursor-only .*targets=1/],
+    [[{text:''}],/result=empty-text .*candidates=1 edits=0/],
+    [[{rangeToReplace:{startLineNumber:1,endLineNumberInclusive:1}},{text:'# secret_source'}],/result=unchanged .*ranges=1 .*candidates=1 edits=0/],
+    [[{text:123,details:'secret_failure'}],/result=failed stage=decode/],
+    [[{text:'secret_prediction'}],/result=inline .*candidates=1 edits=1/]
+  ]
+  for(const [frames,pattern] of cases) {
+    s.frames=[...frames.map(o=>[0,o]),[2,{}]]
+    await s.command('suggest')
+    assert.match(s.output.at(-1),pattern)
+  }
+  assert.doesNotMatch(s.output.join(' '),/fake|secret|private|path\.sh|arbitrary/)
+  await s.vscode.workspace.getConfiguration().update('verbose',false)
+  const length=s.output.length
+  await s.command('suggest')
+  assert.equal(s.output.length,length)
+  const config=s.vscode.workspace.getConfiguration()
+  await config.update('verbose',true)
+  s.beforeFrames=()=>{
+    void config.update('verbose',false)
+    void config.update('verbose',true)
+  }
+  await s.command('suggest')
+  assert.match(s.output.at(-1),/logging enabled/)
+})
+
+test('terminal logging omits sensitive input and identifies filtered output',async()=>{
+  const s=session(['terminalCompletionProvider'],undefined,{}, {verbose:true})
+  await s.command('toggleTerminal')
+  await s.request('echo $env:API_KEY')
+  assert.match(s.output.at(-1),/terminal result=terminal-input/)
+  s.frames=[[0,{text:'; secret_output'}],[2,{}]]
+  await s.request('git lo')
+  assert.match(s.output.at(-1),/terminal result=terminal-filtered/)
+  assert.doesNotMatch(s.output.join(' '),/API_KEY|secret|git lo|fake/)
+})
+
+test('invalid config values cannot opt in to editor, terminal or logging', async()=>{
+  const s=session(['terminalCompletionProvider'],undefined,{},{
+    'editor.enabled':'false','terminal.enabled':{},verbose:'true'
+  })
+  shellEditor(s)
+  await s.command('suggest')
+  assert.equal(s.sent.length,0)
+  assert.equal(s.provider,undefined)
+  assert.equal(s.output,undefined)
+})
+
+test('sign out during consent prevents a late editor enable',async()=>{
+  const s=session([])
+  let resolve
+  s.vscode.window.showWarningMessage=()=>new Promise(done=>{resolve=done})
+  const enable=s.command('toggle')
+  await wait(0)
+  await s.command('signOut')
+  resolve('Enable')
+  await enable
+  assert.equal(s.config['editor.enabled'],false)
+})
+
+test('sign out pauses requests before the settings write completes',async()=>{
+  const s=session([],undefined,{}, {'editor.enabled':true})
+  shellEditor(s)
+  let finish
+  const config=s.vscode.workspace.getConfiguration()
+  s.vscode.workspace.getConfiguration=()=>({...config,update:()=>new Promise(resolve=>{finish=resolve})})
+  const signingOut=s.command('signOut')
+  await s.command('suggest')
+  finish()
+  await signingOut
+  assert.equal(s.sent.length,0)
 })

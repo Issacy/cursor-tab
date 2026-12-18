@@ -35,7 +35,7 @@
 
 ## 可选的 VS Code API
 
-首次启动时选择 **启用**，也可以稍后运行 **Cursor Tab: 启用实验性 API**。确认后，插件会把安装目录中的 `product.json` 备份到扩展存储目录，为自身添加 `inlineCompletionsAdditions` 和 `terminalCompletionProvider` 两项授权。第二个弹窗中选择 **退出 VS Code** 会关闭全部窗口，之后请手动重新启动 VS Code。选择 **稍后** 可以继续工作，等下次完全退出再启动时生效。更新 VS Code 后可能需要重新授权。选 **不再提示** 可以关闭 `cursorTab.remindProposedApi`。如果安装目录只读，可完全退出后尝试通过 `code --enable-proposed-api=issacy.cursor-tab` 启动。不同版本的 VS Code 对实验性 API 的支持可能有差异。
+首次启动时选择 **启用**，也可以稍后运行 **Cursor Tab: 启用实验性 API**。确认后，插件会把安装目录中的 `product.json` 备份到扩展存储目录，为自身添加 `inlineCompletionsAdditions` 和 `terminalCompletionProvider` 两项授权。如果 Windows 拒绝写入，系统会弹出用户账户控制（UAC）窗口，请求授权 Windows PowerShell 以管理员权限完成这一次更新。VS Code 本身的权限保持不变。你也可以取消，稍后重试。更新成功后，在提示框中选择 **退出 VS Code** 会关闭全部窗口，之后请手动重新启动 VS Code。选择 **稍后** 可以继续工作，等下次完全退出再启动时生效。更新 VS Code 后可能需要重新授权。选 **不再提示** 可以关闭 `cursorTab.remindProposedApi`。如果安装目录只读，可完全退出后尝试通过 `code --enable-proposed-api=issacy.cursor-tab` 启动。不同版本的 VS Code 对实验性 API 的支持可能有差异。
 
 - **原生修改预览**。启用 `inlineCompletionsAdditions` 和行内建议后，VS Code 直接在编辑器中显示差异。未启用时，悬停在建议上可查看修改前后的代码，跳转到长文本或多行修改时会自动打开浮窗。语法高亮取决于文件语言和主题。
 - **排除 Copilot**。获得行内补全 API 权限后，`cursorTab.excludeCopilot` 默认开启。启用编辑器补全后，当前项目文件夹内会排除 Copilot 的行内补全和下一处编辑。关闭编辑器补全后解除排除，保留原有 Copilot 设置。

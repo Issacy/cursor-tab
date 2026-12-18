@@ -6,7 +6,7 @@ const {Readable} = require('node:stream')
 const {setTimeout: wait} = require('node:timers/promises')
 const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 
-function session(grants, root, messages = {}, initial = {}) {
+function session(grants, root, messages = {}, initial = {}, host = {}) {
   const config = {remindProposedApi:false,...initial}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
   const state = {connections:[],commands:{},sent:[],config,terminal}
@@ -77,11 +77,11 @@ function session(grants, root, messages = {}, initial = {}) {
     return client
   }}
   const mod={exports:{}}
-  const load=name=>name==='vscode'?vscode:name==='node:http2'?http:require(name)
-  new Function('module','exports','require',body)(mod,mod.exports,load)
+  const load=name=>host[name]??(name==='vscode'?vscode:name==='node:http2'?http:require(name))
+  new Function('module','exports','require','process',body)(mod,mod.exports,load,host.process??process)
   state.vscode=vscode
   let credential='fake'
-  mod.exports.activate({globalStorageUri:{fsPath:root},subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
+  mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
     secrets:{get:async()=>credential,delete:async()=>{credential=undefined}}})
   state.command = key=>state.commands['cursorTab.'+key]()
   state.request = line=>state.provider.provideTerminalCompletions(terminal,
@@ -948,3 +948,112 @@ test('another provider showing an edit cannot arm our pending Tab or accept comm
   assert.equal(applied,1)
   await s.command('dismiss')
 })
+
+async function protectedInstall(t, {stage='write',code='EACCES',platform='win32',exit=0,change,zh=false}={}) {
+  const fs=require('node:fs/promises')
+  const {join}=require('node:path')
+  const root=await fs.mkdtemp(join(__dirname,"../build/o'测试 $-"))
+  t.after(()=>fs.rm(root,{recursive:true,force:true}))
+  const app=join(root,'resources','app')
+  await fs.mkdir(app,{recursive:true})
+  const file=join(app,'product.json')
+  const original=JSON.stringify({nameShort:'Code',applicationName:'code',extensionEnabledApiProposals:{other:['keep']}})
+  await fs.writeFile(file,original)
+  const deny=()=>{throw Object.assign(new Error(code+' denied'),{code})}
+  const notices=[],warnings=[],calls=[]
+  const host={
+    storage:root,
+    process:{platform,env:{SystemRoot:process.env.SystemRoot||'C:\\Windows'}},
+    'node:fs/promises':{...fs,
+      async open(path,...args){
+        if(stage==='write'&&path.startsWith(file+'.'))deny()
+        if(stage==='backup'&&path.endsWith('.product.json'))deny()
+        const fileHandle=await fs.open(path,...args)
+        if(stage==='partial'&&path.endsWith('.product.json')){
+          return {
+            async writeFile(){await fileHandle.writeFile('partial');deny()},
+            close:()=>fileHandle.close()
+          }
+        }
+        return fileHandle
+      },
+      async rename(from,to){
+        if(stage==='rename'&&to===file)deny()
+        return fs.rename(from,to)
+      }
+    },
+    'node:child_process':{execFile(exe,args,options,done){
+      calls.push({exe,args,options})
+      if(change)change(file,root)
+      if(exit==='helper'){
+        // Exercise the launcher with normal user permissions only.
+        const launcher=args.at(-1).replace("$info.Verb = 'runas'","$info.Verb = 'open'")
+        assert.doesNotMatch(launcher,/runas/i)
+        return require('node:child_process').execFile(exe,[...args.slice(0,-1),launcher],options,done)
+      }
+      done(exit?Object.assign(new Error('private command'),{code:exit}):null,'','')
+    }}
+  }
+  const s=session([],app,zh?require('../l10n/bundle.l10n.zh-cn.json'):{},{},host)
+  s.vscode.window.showWarningMessage=async (title,options,enable)=>{
+    if(enable)return enable
+    warnings.push(title)
+  }
+  s.vscode.window.showInformationMessage=async (title,options)=>{notices.push({title,options})}
+  await s.command('enableProposedApi')
+  const after=await fs.readFile(file,'utf8')
+  assert.deepEqual(await fs.readdir(app),['product.json'])
+  assert.ok(!(await fs.readdir(root)).some(name=>name.endsWith('.tmp')))
+  if(stage==='partial')assert.deepEqual(await fs.readdir(root),['resources'])
+  return {after,original,notices,warnings,calls}
+}
+
+test('Windows permission fallback separates cancellation, failed writes and unverified success',{skip:process.platform!=='win32'},async t=>{
+  const cancel=await protectedInstall(t,{exit:1223,zh:true})
+  assert.equal(cancel.calls.length,1)
+  assert.match(cancel.notices[0].title,/取消/)
+  assert.equal(cancel.notices[0].options,undefined)
+  assert.deepEqual(cancel.warnings,[])
+  assert.equal(cancel.after,cancel.original)
+  const failed=await protectedInstall(t,{stage:'rename',code:'EPERM',exit:5})
+  assert.equal(failed.calls.length,1)
+  assert.match(failed.warnings[0],/5/)
+  assert.doesNotMatch(failed.warnings[0],/private command/)
+  assert.equal(failed.notices.length,0)
+  const unchanged=await protectedInstall(t)
+  assert.equal(unchanged.calls.length,1)
+  assert.match(unchanged.warnings[0],/verification/i)
+  assert.equal(unchanged.notices.length,0)
+})
+
+test('backup failures, other errors and other platforms never launch elevation',async t=>{
+  for(const opts of [{stage:'backup'},{stage:'partial',code:'ENOSPC'},{code:'ENOSPC'},{platform:'linux'}]){
+    const result=await protectedInstall(t,opts)
+    assert.equal(result.calls.length,0)
+    assert.equal(result.after,result.original)
+    assert.match(result.warnings[0],new RegExp(opts.code||'EACCES'))
+  }
+})
+
+test('Windows helper verifies original and staged bytes and only then allows restart',
+  {skip:process.platform!=='win32'},async t=>{
+    const success=await protectedInstall(t,{exit:'helper'})
+    assert.deepEqual(success.warnings,[])
+    assert.equal(success.calls.length,1)
+    assert.match(success.calls[0].args.at(-1),/runas/i)
+    assert.match(success.notices[0].options.detail,/Backup/)
+    assert.deepEqual(JSON.parse(success.after).extensionEnabledApiProposals,
+      {other:['keep'],'issacy.cursor-tab':['inlineCompletionsAdditions','terminalCompletionProvider']})
+    const race=await protectedInstall(t,{exit:'helper',change:file=>require('node:fs').writeFileSync(file,'{}')})
+    assert.equal(race.after,'{}')
+    assert.equal(race.notices.length,0)
+    assert.match(race.warnings[0],/changed during/)
+    const tamper=await protectedInstall(t,{exit:'helper',change:(_,root)=>{
+      const fs=require('node:fs')
+      const stage=fs.readdirSync(root).find(name=>name.endsWith('.tmp'))
+      fs.writeFileSync(require('node:path').join(root,stage),'{}')
+    }})
+    assert.equal(tamper.after,tamper.original)
+    assert.equal(tamper.notices.length,0)
+    assert.match(tamper.warnings[0],/temporary update failed verification/)
+  })

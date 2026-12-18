@@ -1,4 +1,5 @@
 import * as vs from 'vscode';
+import { ElevationCancelled, ProductChanged, ProductPathError, StagingChanged } from './elevation';
 import { grant, inspectProduct, proposals } from './product';
 
 export function hasApi(context: vs.ExtensionContext, name: typeof proposals[number]) {
@@ -30,6 +31,14 @@ async function promptForRestart(backup?: string) {
     await vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Please quit all VS Code windows manually and start VS Code again.'));
 }
 
+function failureReason(error: unknown) {
+    if (error instanceof SyntaxError) return vs.l10n.t('Invalid product.json syntax');
+    if (error instanceof ProductPathError) return vs.l10n.t('The file or directory is missing, linked or unsupported');
+    if (error instanceof StagingChanged) return vs.l10n.t('The temporary update failed verification');
+    if (error instanceof ProductChanged) return vs.l10n.t('VS Code changed during the update. Please retry');
+    return error instanceof Error ? error.message : String(error);
+}
+
 export function registerProposals(context: vs.ExtensionContext) {
     const missing = proposals.filter(name => !hasApi(context, name));
     const settings = () => vs.workspace.getConfiguration('cursorTab');
@@ -49,7 +58,8 @@ export function registerProposals(context: vs.ExtensionContext) {
             }
             const result = await vs.window.showWarningMessage(vs.l10n.t('Enable proposed APIs for Cursor Tab?'), {
                 modal: true,
-                detail: vs.l10n.t('Enable native edit previews, Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}', plan.path, missing.join(', '))
+                detail: vs.l10n.t('Enable native edit previews, Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}', plan.path, missing.join(', ')) +
+                    (process.platform === 'win32' ? '\n\n' + vs.l10n.t('Windows may ask for administrator approval to update this file. VS Code will keep its current permissions.') : '')
             }, vs.l10n.t('Enable'), vs.l10n.t('Later'), vs.l10n.t("Don't Ask Again"));
             if (result === vs.l10n.t("Don't Ask Again")) {
                 await settings().update('remindProposedApi', false, vs.ConfigurationTarget.Global);
@@ -57,8 +67,12 @@ export function registerProposals(context: vs.ExtensionContext) {
                 const backup = await grant(plan, context.globalStorageUri.fsPath);
                 await promptForRestart(backup);
             }
-        } catch {
-            void vs.window.showWarningMessage(vs.l10n.t('Cursor Tab: Could not verify or update this installation. You can fully quit VS Code and launch it with --enable-proposed-api=issacy.cursor-tab instead.'));
+        } catch (error) {
+            if (error instanceof ElevationCancelled) {
+                void vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Administrator approval was cancelled. You can enable the proposed APIs later.'));
+                return;
+            }
+            void vs.window.showWarningMessage(vs.l10n.t('Cursor Tab: Could not verify or update VS Code. {0}. You can fully quit VS Code and launch it with code --enable-proposed-api=issacy.cursor-tab.', failureReason(error)));
         } finally {
             prompting = false;
         }

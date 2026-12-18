@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { elevateProduct } from './elevation';
+import { writeExclusive } from './exclusiveFile';
 
 export const proposals = ['inlineCompletionsAdditions', 'terminalCompletionProvider'] as const;
 const id = 'issacy.cursor-tab';
@@ -28,26 +30,48 @@ export async function inspectProduct(appRoot: string) {
 }
 
 export async function grant(plan: Awaited<ReturnType<typeof inspectProduct>>, storage: string) {
-    const { path, bytes, updated, mode } = plan;
+    const { path, bytes, updated } = plan;
     const hash = createHash('sha256').update(bytes).digest('hex');
     const backup = join(storage, hash + '.product.json');
     await mkdir(storage, { recursive: true });
     try {
-        await writeFile(backup, bytes, { flag: 'wx', mode: 0o600 });
+        await writeExclusive(backup, bytes, 0o600);
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
     if (!(await readFile(backup)).equals(bytes)) throw new Error('Invalid backup');
+    if (!await tryDirectWrite(plan)) {
+        await elevateProduct(path, storage, bytes, updated);
+    }
+    if (!(await readFile(path)).equals(updated)) throw new Error('Verification failed');
+    return backup;
+}
+
+function denied(error: unknown) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    return process.platform === 'win32' && (code === 'EACCES' || code === 'EPERM');
+}
+
+async function tryDirectWrite({ path, bytes, updated, mode }: Awaited<ReturnType<typeof inspectProduct>>) {
     const temp = path + '.' + randomUUID() + '.tmp';
-    await writeFile(temp, updated, { flag: 'wx', mode });
+    try {
+        await writeExclusive(temp, updated, mode);
+    } catch (error) {
+        if (denied(error)) return false;
+        throw error;
+    }
     try {
         if (!(await lstat(path)).isFile() || !(await readFile(path)).equals(bytes)) {
             throw new Error('Installation changed');
         }
-        await rename(temp, path);
+        try {
+            await rename(temp, path);
+            return true;
+        } catch (error) {
+            if (denied(error)) return false;
+            throw error;
+        }
     } finally {
         await unlink(temp).catch(() => {});
     }
-    if (!(await readFile(path)).equals(updated)) throw new Error('Verification failed');
-    return backup;
 }

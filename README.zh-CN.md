@@ -1,6 +1,6 @@
 # Cursor Tab
 
-[English](README.md) · [下载 VSIX](https://github.com/Issacy/cursor-tab/releases/download/v0.2.15/cursor-tab-0.2.15.vsix) · [所有版本](https://github.com/Issacy/cursor-tab/releases)
+[English](README.md) · [下载 VSIX](https://github.com/Issacy/cursor-tab/releases/latest) · [所有版本](https://github.com/Issacy/cursor-tab/releases)
 
 在 **VS Code 桌面版**中使用 Cursor Tab 的非官方插件。按 Tab 接受行内补全，也可以跳到当前文件的下一处修改，预览后再应用。使用有 Tab 权限的 Cursor 账号在浏览器中登录即可，无需安装 Cursor 编辑器、Java、Node.js 或部署代理服务。
 
@@ -10,15 +10,17 @@
 
 ## 快速开始
 
-**启用前请注意**，每次编辑器请求都会将**当前文件全文（包括未保存的修改）**、相对路径、语言和光标位置发给 Cursor。编辑器补全默认关闭。开启后对所有受信任的本地项目生效，包括以后打开的项目。处理敏感代码前请先关闭补全。
+**启用前请注意**，每次编辑器请求都会将**当前文件全文（包括未保存的修改）**、相对路径、语言和光标位置发给 Cursor。编辑器补全默认关闭。开启后对所有受信任的工作区生效，包括远程和虚拟工作区。处理敏感代码前请先关闭补全。
 
-1. 下载 [cursor-tab-0.2.15.vsix](https://github.com/Issacy/cursor-tab/releases/download/v0.2.15/cursor-tab-0.2.15.vsix)。在 VS Code 1.100 或更高版本的桌面版中，打开扩展视图，选择 **… → 从 VSIX 安装…**。
-2. 打开受信任的本地文件夹，选一个代码文件。首次启动时可以跳过实验性 API 授权，编辑器补全仍然可用。授权前请先阅读[可选的 VS Code API](#可选的-vs-code-api)。
+1. 下载 [最新版本的 VSIX](https://github.com/Issacy/cursor-tab/releases/latest)。在 VS Code 1.100 或更高版本的桌面版中，打开扩展视图，选择 **… → 从 VSIX 安装…**。
+2. 打开受信任的工作区，选一个代码文件。首次启动时可以跳过实验性 API 授权，编辑器补全仍然可用。授权前请先阅读[可选的 VS Code API](#可选的-vs-code-api)。
 3. 按 F1，运行 **Cursor Tab: 通过浏览器登录**，在浏览器中批准登录。
 4. 如果状态栏显示「已关闭」，点击它，阅读提示并确认启用编辑器补全。如果已经显示「已开启」，可以直接开始输入。
 5. 确认 VS Code 已启用行内建议。输入几个字符后停顿 350 毫秒，或运行 **Cursor Tab: 请求补全**。
 
-插件使用非官方协议。即使登录成功，服务端也可能拒绝补全请求。当前不支持远程窗口、虚拟工作区或本地项目以外的文件。
+插件使用非官方协议。即使登录成功，服务端也可能拒绝补全请求。编辑器补全仅用于工作区文件夹内的文件。
+
+**远程工作区**只需在本机安装插件并登录。编辑远程文件或使用远程窗口中的终端补全时，插件仍通过本机网络向 Cursor 发送请求，使用本机保存的登录凭据。
 
 ## 使用补全
 
@@ -39,7 +41,7 @@
 
 - **原生修改预览**。启用 `inlineCompletionsAdditions` 和行内建议后，VS Code 直接在编辑器中显示差异。未启用时，悬停在建议上可查看修改前后的代码，跳转到长文本或多行修改时会自动打开浮窗。语法高亮取决于文件语言和主题。
 - **排除 Copilot**。获得行内补全 API 权限后，`cursorTab.excludeCopilot` 默认开启。启用编辑器补全后，当前项目文件夹内会排除 Copilot 的行内补全和下一处编辑。关闭编辑器补全后解除排除，保留原有 Copilot 设置。
-- **终端补全**。默认关闭。登录后在受信任的本地窗口执行 **Cursor Tab: 切换终端补全**。它会切换用户设置 `cursorTab.terminal.enabled`，重启后保留，独立于编辑器开关。确保已开启 VS Code 的 Shell 集成和 `terminal.integrated.suggest.enabled`。新建集成 PowerShell 或 Bash 终端，输入 `git lo` 后按 Ctrl+Space，在原生建议列表里找 **Cursor Tab**，按 Tab 插入。执行前请检查整条命令。建议保持 `terminal.integrated.suggest.runOnEnter` 为 `never`，避免回车接受时直接执行。
+- **终端补全**。默认关闭。登录后在受信任的窗口执行 **Cursor Tab: 切换终端补全**。它会切换用户设置 `cursorTab.terminal.enabled`，重启后保留，独立于编辑器开关。确保已开启 VS Code 的 Shell 集成和 `terminal.integrated.suggest.enabled`。新建集成 PowerShell 或 Bash 终端，输入 `git lo` 后按 Ctrl+Space，在原生建议列表里找 **Cursor Tab**，按 Tab 插入。执行前请检查整条命令。建议保持 `terminal.integrated.suggest.runOnEnter` 为 `never`，避免回车接受时直接执行。
 
 终端请求会发送**当前命令行及参数**、光标位置、模拟文件名和 Shell 语言，不额外附带终端输出、历史记录或工作目录。只展示光标处的单行插入建议。插件会跳过空白开头、超过 512 个 UTF-16 代码单元或命中常见凭据特征的输入。过滤可能漏掉敏感内容，输入密钥前请关闭终端补全。实际建议取决于 Shell 集成、网络延迟和模型返回结果。
 
@@ -54,7 +56,7 @@ VS Code 可以跨设备同步补全开关，登录凭据只保存在本机。编
 ## 常见问题
 
 - **升级后命令名称变成英文**。在 VS Code 1.151.0 中，覆盖安装 VSIX 后选择「重新启动扩展」可能出现这个现象。按 F1，运行 `Developer: Reload Window`（开发人员: 重新加载窗口）。覆盖安装后也可以直接重载窗口。
-- **看不到建议**。检查是否已登录、状态栏是否显示「已开启」，并确认当前文件在受信任的本地项目内。尝试手动请求补全。如果同时使用多个补全插件，可以先暂停其他插件。
+- **看不到建议**。检查是否已登录、状态栏是否显示「已开启」，并确认当前文件在受信任的工作区文件夹内。尝试手动请求补全。如果同时使用多个补全插件，可以先暂停其他插件。
 
 ### 调试日志
 

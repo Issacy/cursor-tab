@@ -23,7 +23,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
     MarkdownString:class {appendText(){} appendCodeblock(){}},
     InlineCompletionItem:class {constructor(text,range){this.insertText=text;this.range=range}}, Range:class {constructor(start,end){this.start=start;this.end=end}},
     l10n:{t:(key,...args)=>(messages[key]??key).replace(/\{(\d+)\}/g,(_,n)=>args[n])},
-    env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
+    env:{appRoot:root,remoteName:host.remoteName}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
     OverviewRulerLane:{Right:4},
     RelativePattern:class {constructor(root){this.root=root}}, Uri:{joinPath:(_, ...parts)=>parts.join("/"),parse:v=>({fsPath:v})},
     window:{
@@ -43,12 +43,13 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
       }
     },
     languages:{registerInlineCompletionItemProvider(selector,provider,metadata){
+      state.selector=selector
       state.inline=provider
       state.metadata=metadata
       return {dispose(){state.metadata=undefined}}
     }},
     workspace:{
-      isTrusted:true, getWorkspaceFolder:()=>({uri:'file:///demo'}),
+      isTrusted:host.trusted??true, getWorkspaceFolder:()=>({uri:{scheme:'file',toString:()=>'file:///demo'}}),
       onDidChangeWorkspaceFolders:event,onDidChangeTextDocument:fn=>{state.change=fn;return event()},
       onDidChangeConfiguration:fn=>{events.on('config',fn);return {dispose:()=>events.off('config',fn)}},
       getConfiguration:()=>({
@@ -317,6 +318,65 @@ function shellEditor(s) {
   return doc
 }
 
+test('desktop UI host accepts virtual workspaces but requires workspace trust',()=>{
+  const manifest=require('../package.json')
+  assert.deepEqual(manifest.extensionKind,['ui'])
+  assert.equal(manifest.capabilities.virtualWorkspaces.supported,true)
+  assert.equal(manifest.capabilities.untrustedWorkspaces.supported,false)
+})
+
+for (const [scheme,remoteName] of [['vscode-remote','ssh-remote'],['customfs',undefined]]) {
+  for (const native of [false,true]) test('trusted '+scheme+' editor suggestions with native='+native,async()=>{
+    const s=await session(native?['inlineCompletionsAdditions']:[],undefined,{}, {},{remoteName})
+    const doc=shellEditor(s)
+    const root={scheme,authority:'test-host',path:'/repo',toString:()=>scheme+'://test-host/repo'}
+    doc.uri={scheme,authority:root.authority,path:'/repo/private/path.sh'}
+    s.vscode.workspace.getWorkspaceFolder=uri=>uri===doc.uri?{uri:root}:undefined
+    await s.command('toggle')
+    assert.match(s.status.text,/ On$/)
+    if(native){
+      assert.equal(s.selector.scheme,scheme)
+      assert.equal(s.selector.pattern.root.toString(),root.toString())
+      assert.ok(s.metadata.excludes.includes('github.copilot'))
+    }else{
+      assert.ok([scheme,'*'].includes(s.selector.scheme))
+    }
+    await s.command('suggest')
+    assert.equal(s.sent.length,1)
+    assert.equal(s.sent[0].relativeWorkspacePath,'private/path.sh')
+    assert.equal(s.sent[0].contents,doc.getText())
+    const pos=s.vscode.window.activeTextEditor.selection.active
+    assert.ok(s.inline.provideInlineCompletionItems(doc,pos)[0])
+    await s.command('dismiss')
+    doc.uri.path='/repo/.ssh/id_rsa'
+    await s.command('suggest')
+    doc.uri.path='/repo/file.sh'
+    s.vscode.workspace.getWorkspaceFolder=()=>undefined
+    await s.command('suggest')
+    assert.equal(s.sent.length,1)
+  })
+}
+
+test('trusted remote terminal can complete independently using local sign-in',async()=>{
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {},{remoteName:'custom-remote'})
+  await s.command('toggleTerminal')
+  assert.ok(s.provider)
+  assert.equal((await s.request('git lo'))[0].label,'log --all')
+  assert.match(s.status.text,/ Off$/)
+  await s.command('toggleTerminal')
+  assert.equal(s.provider,undefined)
+})
+
+test('untrusted remote workspaces cannot send editor or terminal input',async()=>{
+  const s=await session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,{},
+    {'editor.enabled':true,'terminal.enabled':true},{remoteName:'ssh-remote',trusted:false})
+  shellEditor(s).uri.scheme='vscode-remote'
+  await s.command('suggest')
+  assert.equal(s.sent.length,0)
+  assert.equal(s.metadata,undefined)
+  assert.equal(s.provider,undefined)
+})
+
 for (const chinese of [false,true]) test('synced switches respect local sign-in and Off priority '+(chinese?'zh-cn':'en'),async()=>{
   const s=await session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,
     chinese?require('../l10n/bundle.l10n.zh-cn.json'):{},
@@ -468,12 +528,9 @@ test('editor enablement survives reload, covers multiple roots and honors scope 
   s.frames=[[2,{}]]
   assert.match(s.status.text,/On/)
   await s.command('suggest')
-  s.vscode.workspace.getWorkspaceFolder=()=>({uri:'file:///other'})
+  s.vscode.workspace.getWorkspaceFolder=()=>({uri:{scheme:'file',toString:()=>'file:///other'}})
   await s.command('suggest')
   assert.equal(s.sent.length,2)
-  s.vscode.env.remoteName='ssh-remote'
-  await s.command('suggest')
-  s.vscode.env.remoteName=undefined
   s.vscode.workspace.isTrusted=false
   await s.command('suggest')
   s.vscode.workspace.isTrusted=true

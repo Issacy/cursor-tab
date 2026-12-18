@@ -12,14 +12,14 @@ function options(context: vs.ExtensionContext, log: Logging, issue?: string) {
         {
             label: vs.l10n.t('Editor suggestions'),
             description: state(config.get<boolean>('editor.enabled', false) === true, issue),
-            detail: vs.l10n.t('Applies to all trusted local projects across restarts.'),
+            detail: vs.l10n.t('Applies to all trusted workspaces across restarts.'),
             run: () => vs.commands.executeCommand('cursorTab.toggle')
         },
         {
             label: vs.l10n.t('Terminal suggestions'),
             description: state(terminal, issue),
             detail: hasApi(context, 'terminalCompletionProvider')
-                ? vs.l10n.t('Send the current command line to Cursor in trusted local windows.')
+                ? vs.l10n.t('Send the current command line to Cursor in trusted windows.')
                 : vs.l10n.t('Requires authorization for {0}.', 'terminalCompletionProvider'),
             run: () => vs.commands.executeCommand('cursorTab.toggleTerminal')
         },

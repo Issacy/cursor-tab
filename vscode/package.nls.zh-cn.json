@@ -4,7 +4,7 @@
   "description": "在 VS Code 中使用 Cursor Tab 的行内补全和下一处编辑建议。非官方实验版。",
   "terminal.description": "使用 Cursor Tab 补全终端命令。",
   "config.excludeCopilot": "**排除 Copilot 补全** 启用 Cursor Tab 时，在当前已启用的文件夹中排除 Copilot 的行内补全和下一处编辑建议。需要授权实验性 API inlineCompletionsAdditions。",
-  "config.terminal.enabled": "**终端补全** 在受信任的本地窗口中，将当前命令行及参数发送给 Cursor 以获取补全。输入敏感信息前请关闭此项。需要授权实验性 API terminalCompletionProvider。",
+  "config.terminal.enabled": "**终端补全** 在受信任的窗口中，将当前命令行及参数发送给 Cursor 以获取补全。输入敏感信息前请关闭此项。需要授权实验性 API terminalCompletionProvider。",
   "config.remindProposedApi": "**实验性 API 授权提醒** 如果尚未授权可选的 VS Code 实验性 API，启动时显示提醒。",
   "command.enableProposedApi": "启用实验性 API",
   "command.toggleTerminal": "切换终端补全",
@@ -15,7 +15,7 @@
   "command.accept": "跳转到下一处编辑或接受修改",
   "command.dismiss": "取消建议",
   "command.options": "选项",
-  "config.editor.enabled": "**全局编辑器补全** 在所有受信任的本地项目中开启，重启后保留。编辑时会向 Cursor 发送文件全文（含未保存的修改）、相对路径、语言和光标位置。处理敏感内容前请关闭。",
+  "config.editor.enabled": "**全局编辑器补全** 在所有受信任的工作区中开启，重启后保留。编辑时会向 Cursor 发送文件全文（含未保存的修改）、相对路径、语言和光标位置。处理敏感内容前请关闭。",
   "command.showLog": "显示调试日志",
   "command.toggleLog": "切换调试日志"
 }

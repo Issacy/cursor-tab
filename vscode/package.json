@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -35,7 +35,7 @@
       "supported": false
     },
     "virtualWorkspaces": {
-      "supported": false
+      "supported": true
     }
   },
   "contributes": {

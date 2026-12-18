@@ -31,12 +31,8 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
         controller = undefined;
     }
 
-    function local() {
-        return workspace.isTrusted && !vs.env.remoteName;
-    }
-
     function available(terminal: vs.Terminal) {
-        return local() && !paused && enabled() && terminal === window.activeTerminal &&
+        return workspace.isTrusted && !paused && enabled() && terminal === window.activeTerminal &&
             !!terminal.shellIntegration && !terminal.exitStatus;
     }
 
@@ -84,7 +80,7 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
     }
 
     function refresh() {
-        if (!supported || !enabled() || !local() || paused) return disposeProvider();
+        if (!supported || !enabled() || !workspace.isTrusted || paused) return disposeProvider();
         if (!registration) {
             try {
                 registration = register!(provider, ' ', '-');
@@ -104,15 +100,15 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
             return;
         }
         if (!supported) return commands.executeCommand('cursorTab.enableProposedApi');
-        if (!local()) return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted local window first.'));
+        if (!workspace.isTrusted) return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted window first.'));
         const signedIn = !!await readToken();
         if (signal.aborted) return;
         if (!signedIn) return commands.executeCommand('cursorTab.signIn');
         const answer = await window.showWarningMessage(vs.l10n.t('Enable Cursor Tab terminal suggestions?'), {
             modal: true,
-            detail: vs.l10n.t('In trusted local windows, the current command line (including arguments) and caret position will be sent to Cursor. This stays enabled across restarts. Filters cannot detect all secrets. Turn off before entering credentials.')
+            detail: vs.l10n.t('In trusted windows, the current command line (including arguments) and caret position will be sent to Cursor. This stays enabled across restarts. Filters cannot detect all secrets. Turn off before entering credentials.')
         }, vs.l10n.t('Enable'));
-        if (signal.aborted || answer !== vs.l10n.t('Enable') || !local()) return;
+        if (signal.aborted || answer !== vs.l10n.t('Enable') || !workspace.isTrusted) return;
         await config().update('terminal.enabled', true, vs.ConfigurationTarget.Global);
         refresh();
         if (registration) {

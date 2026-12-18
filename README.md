@@ -1,6 +1,6 @@
 # Cursor Tab
 
-[简体中文](README.zh-CN.md) · [Download the VSIX](https://github.com/Issacy/cursor-tab/releases/download/v0.2.15/cursor-tab-0.2.15.vsix) · [Releases](https://github.com/Issacy/cursor-tab/releases)
+[简体中文](README.zh-CN.md) · [Download the VSIX](https://github.com/Issacy/cursor-tab/releases/latest) · [Releases](https://github.com/Issacy/cursor-tab/releases)
 
 An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline completions with Tab, jump to the next edit in the same file, and review changes before applying them. Sign in through your browser with a Cursor account that has Tab access. You don't need the Cursor editor, a proxy, Java or Node.js to use the VSIX.
 
@@ -10,15 +10,17 @@ An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline comple
 
 ## Get started
 
-**What gets sent to Cursor?** Each editor request includes the **entire active file, including unsaved changes**, its relative path, language and cursor position. Editor suggestions are off by default. Enabling them covers all trusted local projects, including future ones. Turn them off before editing sensitive code.
+**What gets sent to Cursor?** Each editor request includes the **entire active file, including unsaved changes**, its relative path, language and cursor position. Editor suggestions are off by default. Enabling them covers all trusted workspaces, including remote and virtual ones. Turn them off before editing sensitive code.
 
-1. Download [cursor-tab-0.2.15.vsix](https://github.com/Issacy/cursor-tab/releases/download/v0.2.15/cursor-tab-0.2.15.vsix). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
-2. Open a code file in a trusted local folder. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
+1. Download [the VSIX from the latest release](https://github.com/Issacy/cursor-tab/releases/latest). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
+2. Open a code file in a trusted workspace. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
 3. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
 4. If the status bar shows **Off**, click it and confirm to enable editor suggestions. If it already shows **On**, you can start typing.
 5. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 350 ms, or run **Cursor Tab: Request Suggestion**.
 
-The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Remote windows, virtual workspaces and files outside a local project are unsupported.
+The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Editor suggestions require a file inside a workspace folder.
+
+**Remote workspaces**. Install the extension and sign in on your desktop only. The extension uses your local credentials and network to send requests to Cursor, including when editing remote files or using terminal suggestions in a remote window.
 
 ## Working with suggestions
 
@@ -39,7 +41,7 @@ On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** la
 
 - **Native edit previews**. With `inlineCompletionsAdditions` and inline suggestions enabled, VS Code shows edits directly in the editor. Otherwise, hover over the edit to compare the original and proposed code. A popup opens when you jump to a long or multiline edit. Highlighting depends on the file language and theme.
 - **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions in the active project folder while editor suggestions are enabled. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
-- **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted local window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.
+- **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.
 
 Terminal requests send the current line **including arguments**, caret position and a synthetic shell filename/language. No terminal output, history or working directory is added. Only single-line insertions at the caret are offered. Lines starting with whitespace, lines over 512 UTF-16 units and common credential patterns are skipped. Filters can miss secrets. Turn off terminal suggestions before typing sensitive commands. Shell integration, network latency and model output affect availability.
 
@@ -54,7 +56,7 @@ Browser approval is polled for up to three minutes. The extension keeps the acce
 ## Troubleshooting
 
 - **Command titles switch to English after an update.** On VS Code 1.151.0, restarting extensions after a VSIX upgrade can leave command titles in English. Run `Developer: Reload Window` from the Command Palette. You can also reload the window directly after installation.
-- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the file belongs to a trusted local project. Request a suggestion manually. Try pausing other completion providers.
+- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the file belongs to a trusted workspace folder. Request a suggestion manually. Try pausing other completion providers.
 
 ### Debug logging
 

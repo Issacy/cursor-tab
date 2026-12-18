@@ -4,7 +4,7 @@
   "description": "Unofficial Cursor Tab integration for VS Code. Experimental inline completions and next edit suggestions.",
   "terminal.description": "Suggest shell command continuations using Cursor Tab.",
   "config.excludeCopilot": "**Exclude Copilot suggestions** Exclude Copilot completions and next edits in the enabled folder while Cursor Tab is on. Requires the inlineCompletionsAdditions proposed API.",
-  "config.terminal.enabled": "**Terminal suggestions** Send the current shell command line and arguments to Cursor for suggestions in trusted local windows. Disable before entering secrets. Requires terminalCompletionProvider.",
+  "config.terminal.enabled": "**Terminal suggestions** Send the current shell command line and arguments to Cursor for suggestions in trusted windows. Disable before entering secrets. Requires terminalCompletionProvider.",
   "config.remindProposedApi": "**Proposed API reminders** Prompt at startup if optional VS Code proposed APIs are missing.",
   "command.enableProposedApi": "Enable Proposed API",
   "command.toggleTerminal": "Toggle Terminal Suggestions",
@@ -15,7 +15,7 @@
   "command.accept": "Go to or Accept Next Edit",
   "command.dismiss": "Dismiss Suggestion",
   "command.options": "Options",
-  "config.editor.enabled": "**Global editor suggestions** Enable for all trusted local projects across restarts. Cursor receives file contents including unsaved changes, relative paths, language and cursor position as you type. Turn off before editing secrets.",
+  "config.editor.enabled": "**Global editor suggestions** Enable for all trusted workspaces across restarts. Cursor receives file contents including unsaved changes, relative paths, language and cursor position as you type. Turn off before editing secrets.",
   "command.showLog": "Show Debug Log",
   "command.toggleLog": "Toggle Debug Logging"
 }

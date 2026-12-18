@@ -123,13 +123,13 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     function update(message?: string) {
-        const enabled = editorEnabled() && !vs.env.remoteName;
+        const enabled = workspace.isTrusted && editorEnabled();
         const needsLogin = enabled && loginState === 'missing';
         message = enabled ? loginIssue() ?? message ?? vs.l10n.t('On') : vs.l10n.t('Off');
         status.text = '$(cursor-tab-mark) ' + message;
         status.accessibilityInformation = { label: 'Cursor Tab, ' + message };
         status.tooltip = 'Cursor Tab · ' + (needsLogin ? vs.l10n.t('Sign in via browser')
-            : vs.l10n.t('Toggle editor suggestions for all trusted local projects'));
+            : vs.l10n.t('Toggle editor suggestions for all trusted workspaces'));
         status.command = needsLogin ? 'cursorTab.signIn' : 'cursorTab.toggle';
         status.show();
     }
@@ -180,8 +180,8 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     function folder(editor?: vs.TextEditor) {
-        if (!workspace.isTrusted || vs.env.remoteName || !editor || editor.document.uri.scheme !== 'file') return;
-        return workspace.getWorkspaceFolder(editor.document.uri)?.uri.toString();
+        if (!workspace.isTrusted || !editor) return;
+        return workspace.getWorkspaceFolder(editor.document.uri)?.uri;
     }
 
     function skipReason(editor: vs.TextEditor) {
@@ -232,14 +232,14 @@ export function activate(context: vs.ExtensionContext) {
             await setEnabled(false);
             return;
         }
-        if (!workspace.isTrusted || vs.env.remoteName) {
-            return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted local window first.'));
+        if (!workspace.isTrusted) {
+            return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted window first.'));
         }
         const signedIn = !!await readToken();
         if (signal.aborted) return;
         if (!signedIn) return signIn();
         const choice = await window.showWarningMessage(
-            vs.l10n.t('Enable Cursor Tab for all trusted local projects?'),
+            vs.l10n.t('Enable Cursor Tab for all trusted workspaces?'),
             { modal: true, detail: vs.l10n.t('Cursor receives full file text including unsaved changes, relative paths, language and cursor position as you edit. This stays on across restarts. Turn it off before editing secrets.') },
             vs.l10n.t('Enable')
         );
@@ -344,7 +344,7 @@ export function activate(context: vs.ExtensionContext) {
             trace?.finish(reason);
             if (manual) void window.showInformationMessage(editorEnabled() && loginState === 'missing'
                 ? vs.l10n.t('Cursor Tab: Click "Not signed in" in the status bar to sign in.')
-                : vs.l10n.t('Cursor Tab: Enable suggestions and select a supported local code file.'));
+                : vs.l10n.t('Cursor Tab: Enable suggestions and select a supported code file in the workspace.'));
             return;
         }
         clear(true, 'superseded');
@@ -587,13 +587,14 @@ export function activate(context: vs.ExtensionContext) {
     function refreshInline() {
         const root = canPredict() && canUseInlineEdits && config().get('excludeCopilot', true)
             ? folder(window.activeTextEditor) : undefined;
-        if (inline && root === excludedFolder) return;
+        const key = root?.toString();
+        if (inline && key === excludedFolder) return;
         inline?.dispose();
-        excludedFolder = root;
+        excludedFolder = key;
         if (root) {
             try {
                 const register = vs.languages.registerInlineCompletionItemProvider as RegisterInline;
-                inline = register({ scheme: 'file', pattern: new vs.RelativePattern(vs.Uri.parse(root), '**/*') },
+                inline = register({ scheme: root.scheme, pattern: new vs.RelativePattern(root, '**/*') },
                     inlineProvider, { groupId: 'issacy.cursor-tab', displayName: 'Cursor Tab',
                         excludes: ['completions', 'nes', 'github.copilot'] });
                 return;
@@ -603,7 +604,7 @@ export function activate(context: vs.ExtensionContext) {
                 void window.showWarningMessage(vs.l10n.t('Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.'));
             }
         }
-        inline = vs.languages.registerInlineCompletionItemProvider({ scheme: 'file' }, inlineProvider);
+        inline = vs.languages.registerInlineCompletionItemProvider({ scheme: '*' }, inlineProvider);
     }
 
     context.subscriptions.push(status, loginChanged,

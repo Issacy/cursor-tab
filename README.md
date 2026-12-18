@@ -8,7 +8,7 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Try it
 
-1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.2.vsix` from a local build.
+1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.3.vsix` from a local build.
 2. Open a code file in a trusted local folder. Run **Cursor Tab: Sign In via Browser** and approve the login. You can cancel it in VS Code.
 3. Click **Cursor Tab: Off** in the status bar or run **Cursor Tab: Toggle Suggestions for This Session**. Review the data notice before enabling it. Only one folder is enabled in the current window. Restarting the extension resets that choice.
 4. Type and pause for 350 ms or run **Cursor Tab: Request Suggestion**. For easier testing, turn on VS Code inline suggestions and pause other completion providers.
@@ -19,6 +19,10 @@ Unofficial Cursor Tab integration for multiple IDEs.
 | Next edit suggestion (NES) | Check the target line in the status bar. Press Tab to jump if needed, hover over the highlighted range to inspect the edit, then press Tab at the target to apply it. |
 | More edits in the same response | Accept each in sequence. An unrelated edit discards the rest. Cross-file jumps are not supported. |
 | Dismiss | Press Escape or run **Cursor Tab: Dismiss Suggestion**. |
+
+## Options
+
+Press Ctrl+Shift+P and run **Cursor Tab: Options**. Choose an item to toggle editor suggestions, terminal suggestions, Copilot exclusion or proposed API reminders. The menu follows the VS Code display language (English or Simplified Chinese). Only the editor switch is scoped to the current session.
 
 ## Optional VS Code APIs
 

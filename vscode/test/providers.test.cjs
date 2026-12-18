@@ -166,7 +166,7 @@ test('Simplified Chinese covers the manifest and preserves the command IDs',()=>
     assert.ok(en[key])
     assert.match(zh[key],/[\u4e00-\u9fff]/)
   }
-  assert.equal(manifest.contributes.commands.length,8)
+  assert.equal(manifest.contributes.commands.length,9)
   for(const cmd of manifest.contributes.commands) {
     assert.equal(cmd.title,'%command.'+cmd.command.slice('cursorTab.'.length)+'%')
   }
@@ -207,4 +207,42 @@ test('Chinese dialogs preserve grant, defer, opt out, and editor and terminal co
   await shell.command('toggleTerminal')
   assert.match(events.at(-1)[1].detail,/命令行/)
   assert.ok(shell.provider)
+})
+
+for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' preserve consent and reflect changes',async()=>{
+  const zh=chinese?require('../l10n/bundle.l10n.zh-cn.json'):{}
+  const s=session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,zh)
+  const ui=s.vscode.window
+  const off=chinese?'已关闭':'Off',on=chinese?'已开启':'On'
+  const labels=chinese?['编辑器补全','终端补全','排除 Copilot 补全','实验性 API 授权提醒']:
+    ['Editor suggestions','Terminal suggestions','Exclude Copilot suggestions','Proposed API reminders']
+  let index=-1, choices, allow=false
+  s.vscode.commands.executeCommand=async id=>s.commands[id]?.()
+  ui.showWarningMessage=async()=>allow?(chinese?'启用':'Enable'):undefined
+  ui.showQuickPick=async(items,options)=>{
+    choices=items
+    assert.equal(options.title,chinese?'Cursor Tab 选项':'Cursor Tab Options')
+    assert.deepEqual(items.map(i=>i.label),labels)
+    return items[index]
+  }
+  const pick=async n=>{index=n;await s.command('options')}
+  await pick(-1)
+  assert.deepEqual(choices.map(i=>i.description),[off,off,on,off])
+  assert.deepEqual(s.config,{remindProposedApi:false})
+  await pick(0)
+  await pick(1)
+  assert.equal(s.metadata,undefined)
+  assert.equal(s.provider,undefined)
+  allow=true
+  await pick(0)
+  await pick(1)
+  assert.ok(s.metadata)
+  assert.ok(s.provider)
+  await pick(2)
+  assert.equal(s.metadata,undefined)
+  await pick(3)
+  await pick(-1)
+  assert.deepEqual(choices.map(i=>i.description),[on,on,off,on])
+  assert.equal(s.config.remindProposedApi,true)
+  assert.equal(s.config.excludeCopilot,false)
 })

@@ -1,6 +1,7 @@
 import * as vs from 'vscode';
 import { hasApi, registerProposals } from './proposals';
 import { registerTerminal } from './terminal';
+import { showOptions } from './options';
 import { login } from './auth';
 import { Edit, predict, TabDenied } from './transport';
 
@@ -272,6 +273,7 @@ export function activate(context: vs.ExtensionContext) {
         workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
+        commands.registerCommand('cursorTab.options', () => showOptions(context, !!enabledFolder)),
         commands.registerCommand('cursorTab.signIn', signIn),
         commands.registerCommand('cursorTab.signOut', async () => {
             signingIn?.abort();

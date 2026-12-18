@@ -41,5 +41,16 @@
   "In trusted local windows, the current command line (including arguments) and caret position will be sent to Cursor. This stays enabled across restarts. Filters cannot detect all secrets. Turn off before entering credentials.": "在受信任的本地窗口中，插件会把当前命令行（包括参数）和光标位置发送给 Cursor。重启后仍会保持开启。过滤器可能漏掉敏感信息，输入密码或密钥前请关闭终端补全。",
   "Cursor Tab: Enable VS Code terminal suggestions to see results.": "请在 VS Code 设置中启用终端建议，以显示 Cursor Tab 的补全结果。",
   "Open Settings": "打开设置",
-  "Cursor Tab: Terminal suggestions on. Press Ctrl+Space in an integrated shell.": "已开启 Cursor Tab 终端补全。在集成终端中按 Ctrl+Space 查看建议。"
+  "Cursor Tab: Terminal suggestions on. Press Ctrl+Space in an integrated shell.": "已开启 Cursor Tab 终端补全。在集成终端中按 Ctrl+Space 查看建议。",
+  "Cursor Tab Options": "Cursor Tab 选项",
+  "Select an option to toggle it": "选择一项以切换开关",
+  "Editor suggestions": "编辑器补全",
+  "For one folder in this window until the extension restarts.": "仅对本窗口中启用的文件夹生效，重启扩展后关闭。",
+  "Terminal suggestions": "终端补全",
+  "Send the current command line to Cursor in trusted local windows.": "将受信任的本地窗口中的当前命令行发送给 Cursor。",
+  "Exclude Copilot suggestions": "排除 Copilot 补全",
+  "Applies only where Cursor Tab editor suggestions are enabled.": "只在已开启 Cursor Tab 编辑器补全的文件夹内生效。",
+  "Proposed API reminders": "实验性 API 授权提醒",
+  "Prompt at startup when optional permissions are missing.": "启动时如缺少可选的 API 授权，显示提醒。",
+  "Requires authorization for {0}.": "需要授权 {0}。"
 }

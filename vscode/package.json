@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "Issacy",
   "description": "%description%",
   "license": "MIT",
@@ -50,23 +50,28 @@
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "%config.excludeCopilot%"
+          "markdownDescription": "%config.excludeCopilot%"
         },
         "cursorTab.terminal.enabled": {
           "type": "boolean",
           "scope": "application",
           "default": false,
-          "description": "%config.terminal.enabled%"
+          "markdownDescription": "%config.terminal.enabled%"
         },
         "cursorTab.remindProposedApi": {
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "%config.remindProposedApi%"
+          "markdownDescription": "%config.remindProposedApi%"
         }
       }
     },
     "commands": [
+      {
+        "command": "cursorTab.options",
+        "category": "Cursor Tab",
+        "title": "%command.options%"
+      },
       {
         "command": "cursorTab.enableProposedApi",
         "category": "Cursor Tab",

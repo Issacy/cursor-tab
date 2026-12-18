@@ -26,44 +26,50 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
     let registration: vs.Disposable | undefined;
     let paused = true;
 
-    function cancel() {
-        controller?.abort();
+    function cancel(reason: 'superseded' | 'provider-disabled' | 'terminal-changed') {
+        controller?.abort(reason);
         controller = undefined;
     }
 
-    function available(terminal: vs.Terminal) {
-        return workspace.isTrusted && !paused && enabled() && terminal === window.activeTerminal &&
-            !terminal.exitStatus;
+    function unavailable(terminal: vs.Terminal) {
+        if (!workspace.isTrusted) return 'untrusted';
+        if (paused) return 'paused';
+        if (!enabled()) return 'provider-disabled';
+        if (terminal !== window.activeTerminal || terminal.exitStatus) return 'inactive';
     }
 
     const provider: TerminalProvider = {
         async provideTerminalCompletions(terminal, input, token) {
-            cancel();
-            if (token.isCancellationRequested || !available(terminal)) return [];
+            cancel('superseded');
             const trace = log.begin('terminal');
-            const doc = snapshot(input.commandLine, input.cursorIndex, terminal.state.shell ?? '');
+            if (token.isCancellationRequested) { trace?.cancelled('token-cancelled'); return []; }
+            const reason = unavailable(terminal);
+            if (reason) { trace?.finish(reason); return []; }
+            const doc = snapshot(input.commandLine, input.cursorIndex, terminal.state.shell ?? '', trace);
             if (!doc) { trace?.finish('terminal-input'); return []; }
             const current = controller = new AbortController();
             const signal = AbortSignal.any([current.signal, AbortSignal.timeout(5000)]);
-            const listener = token.onCancellationRequested(() => current.abort());
+            const listener = token.onCancellationRequested(() => current.abort('token-cancelled'));
             try {
+                trace?.start();
+                if (trace) trace.stage = 'debounce';
                 await delay(140, undefined, { signal });
+                if (trace) { trace.terminalDebounced(); trace.stage = 'prepare'; }
                 const credential = await readToken();
-                if (!credential || signal.aborted || !available(terminal)) {
-                    trace?.finish(signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled');
-                    return [];
-                }
+                signal.throwIfAborted();
+                if (!credential) { trace?.finish('signed-out'); return []; }
+                const skip = unavailable(terminal);
+                if (skip) { trace?.finish(skip); return []; }
                 const edits = await predict(connections, doc, credential, signal, trace);
-                if (signal.aborted || !available(terminal)) {
-                    trace?.finish(signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled');
-                    return [];
-                }
-                const result = suggestion(doc, edits);
+                signal.throwIfAborted();
+                const stale = unavailable(terminal);
+                if (stale) { trace?.finish(stale); return []; }
+                const result = suggestion(doc, edits, trace);
                 if (!edits.length) trace?.empty();
                 else trace?.finish(result ? 'terminal-suggestion' : 'terminal-filtered');
                 return result ? [result] : [];
             } catch (error) {
-                trace?.failure(signal, error instanceof TabDenied);
+                trace?.failure(signal, error instanceof TabDenied, error);
                 if (!signal.aborted && error instanceof TabDenied) denied();
                 return [];
             } finally {
@@ -74,7 +80,7 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
     };
 
     function disposeProvider() {
-        cancel();
+        cancel('provider-disabled');
         registration?.dispose();
         registration = undefined;
     }
@@ -124,12 +130,15 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
         workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('cursorTab.terminal.enabled')) refresh();
         }),
-        window.onDidChangeActiveTerminal(cancel),
-        window.onDidCloseTerminal(terminal => { if (terminal === window.activeTerminal) cancel(); }),
+        window.onDidChangeActiveTerminal(() => cancel('terminal-changed')),
+        window.onDidCloseTerminal(terminal => { if (terminal === window.activeTerminal) cancel('terminal-changed'); }),
         { dispose: disposeProvider }
     );
     refresh();
     return {
+        get registered() { return !!registration; },
+        get enabled() { return enabled(); },
+        supported,
         pause() { paused = true; disposeProvider(); },
         resume() { paused = false; refresh(); }
     };

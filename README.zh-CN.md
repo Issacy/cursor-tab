@@ -64,6 +64,8 @@
 
 运行 **Cursor Tab: 切换调试日志**，或在 **Cursor Tab: 选项** 中选择「调试日志」。开启时自动显示「输出 → Cursor Tab」，再次切换即可关闭，已有输出保留。**Cursor Tab: 显示调试日志** 只打开输出面板。调试日志仅在当前窗口生效，重载窗口或重启后自动关闭。旧设置 `cursorTab.verbose` 不再生效。
 
+开头的 `env` 行记录版本、工作区信任状态、登录状态、编辑器设置和终端注册情况。终端只能手动触发时，先看 `providerRegistered`、`suggest`、`quickSuggestions` 和 `suggestOnTriggerCharacters`。`terminal-suggestion` 表示已将结果交给 VS Code，插件无法确认终端菜单是否弹出。`terminal-filtered` 后的 `reason` 会说明过滤原因，例如多行内容 `multiline` 或替换已有文字 `replacement`。
+
 每次请求有独立编号，记录触发方式、耗时（毫秒）、可用的 HTTP 状态码、响应帧数、候选数量和实际编辑数。日志不记录源码、路径、命令内容、补全文本、凭据或原始错误信息。
 
 - `no-frames` 表示只收到了结束帧。`cursor-only` 表示有光标预测但没有编辑建议。`no-text` 表示收到了其他帧但没有补全文本。
@@ -71,6 +73,10 @@
 - 请求失败时查看 `stage`。`inline` 表示已请求 VS Code 显示行内建议，实际显示还取决于编辑器。
 
 同一窗口内，编辑器和终端使用同一登录凭据时会复用 HTTP/2 连接，空闲 30 秒后关闭。`connection=new` 表示新建连接，`connection=reused` 表示复用。`headersMs`、`firstEditMs`、`firstPresentMs`、`ms` 分别记录从请求开始到收到响应头、收齐首条带文本字段的候选、首次请求显示建议和处理完毕的耗时，不包含输入后的防抖等待。`firstShownMs` 由可选的行内建议显示回调记录，可能比结果行晚出现。`-` 表示当时没有对应的测量值。
+
+编辑器自动补全的 `debounceMs` 是停止输入后的等待时间，`inputToShownMs` 包含这段等待，计时到首次收到显示回调。终端从 VS Code 调用插件时开始计时，包含终端防抖。`connectMs` 记录新建连接的耗时，`firstDataMs` 记录到收到首个响应数据块的耗时。能识别的网络错误会附带 `ECONNRESET` 等错误码。
+
+从 `event=preview` 可以追踪建议的触发、交付、显示和消失。`visibility=unavailable` 表示没有显示回调。`edit=2/3` 表示三处编辑中的第二处，流式响应尚未结束时总数显示为 `?`。手动输入相同文字也会产生 `edit-matched`，只有确认接受才会记录 `accepted`。`continuation start parent=12` 表示这次续预测来自第 12 号请求。
 
 按请求编号查看关联记录。光标和候选行范围从 1 开始，括号内是文本长度。编辑偏移量从 0 开始，单位为 UTF-16 码元，按依次接受后的文本计算。后续建议出现范围重叠、越界或缺少文本时，`fallback=caret` 表示仅保留从光标开始且验证通过的连续插入，丢弃出错的建议及其后续内容。`inline-provided` 表示已将行内建议交给 VS Code。启用行内补全实验性 API 后，`inline-shown` 表示 VS Code 报告已显示该建议。
 

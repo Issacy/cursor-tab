@@ -123,6 +123,7 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     }
     for await (const chunk of chunks) {
         if (trace) trace.stage = 'decode';
+        if (chunk.length) trace?.receivedData();
         total += chunk.length;
         if (trace) trace.bytes = total;
         if (total > maxBytes) reject('size-limit');
@@ -201,7 +202,10 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
     if (trace) trace.stage = 'request';
     const editor = !!preview;
     const plan = planner(doc.text, doc.offset, { editor, trace }, preview);
+    const connecting = trace && performance.now();
     const lease = connections.acquire(token);
+    const connected = trace && !lease.reused ? () => { trace.connectMs = Math.round(performance.now() - connecting!); } : undefined;
+    if (connected) lease.client.once('connect', connected);
     if (trace) trace.connection = lease.reused ? 'reused' : 'new';
     try {
         const stream = lease.client.request({
@@ -234,6 +238,7 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
         }
         return result;
     } finally {
+        if (connected) lease.client.off('connect', connected);
         lease.release();
     }
 }

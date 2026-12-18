@@ -13,6 +13,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
   const event = () => ({dispose(){}})
   const events = new EventEmitter()
   const vscode = {
+    version:'1.151.0',InlineCompletionEndOfLifeReasonKind:{Accepted:0,Rejected:1,Ignored:2},
     ProgressLocation:{Notification:1},
     EventEmitter:class {
       bus=new EventEmitter()
@@ -94,7 +95,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
   state.setCredential=value=>{credential=value;changes.fire({key:'cursorTab.accessToken'})}
   state.secrets={get:async()=>credential,onDidChange:changes.event,
     store:async(_,value)=>state.setCredential(value),delete:async()=>state.setCredential(undefined)}
-  await mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
+  await mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:[],extension:{packageJSON:{version:require('../package.json').version,enabledApiProposals:grants}},
     secrets:state.secrets})
   state.command = key=>state.commands['cursorTab.'+key]()
   state.request = line=>state.provider.provideTerminalCompletions(terminal,
@@ -392,6 +393,7 @@ test('language defaults match Copilot for automatic suggestions only',async()=>{
     assert.equal(armed,false)
     assert.equal(s.metadata,undefined)
     assert.match(s.output.at(-1),/auto result=language .*cursorTab.editor.enabledLanguages/)
+    assert.ok(s.output.at(-1).includes('language='+language))
     const count=s.sent.length
     await s.command('suggest')
     assert.equal(s.sent.length,count+1)
@@ -498,7 +500,11 @@ test('editor file length uses one inclusive configurable limit and never arms Es
     const before=s.sent.length
     await s.command('suggest')
     assert.equal(s.sent.length,before+(skip?0:1))
-    if(skip)assert.match(s.output.at(-1),/manual result=size .*editor.maxFileChars/)
+    if(skip){
+      assert.match(s.output.at(-1),/manual result=size .*editor.maxFileChars/)
+      assert.ok(s.output.at(-1).includes(`chars=${units} limit=${limit??1000000}`))
+      assert.doesNotMatch(s.output.at(-1),/frames=|http=/)
+    }
   }
 })
 
@@ -702,6 +708,85 @@ test('editor enablement survives reload, covers multiple roots and honors scope 
   assert.match(s.status.text,/Off/)
 })
 
+
+test('debug snapshot explains terminal triggering and registration without disclosing settings',async()=>{
+  const s=await session(['terminalCompletionProvider','inlineCompletionsAdditions'],undefined,{},{
+    'editor.enabled':true,'terminal.enabled':true,enabled:true,
+    quickSuggestions:{commands:'off',arguments:'on',unknown:'secret_value'},suggestOnTriggerCharacters:false
+  },{remoteName:'ssh-remote'})
+  shellEditor(s)
+  await s.command('toggleLog')
+  const log=s.output.join('\n')
+  assert.match(log,/extension=\d+\.\d+\.\d+ vscode=1.151.0/)
+  assert.match(log,/trusted=true remote=ssh-remote.*auth=ready/)
+  assert.match(log,/editor enabled=true inlineSuggest=true.*copilotExclusion=true/)
+  assert.match(log,/terminal enabled=true providerRegistered=true.*suggest=true/)
+  assert.match(log,/quickSuggestions commands=off arguments=on unknown=-.*suggestOnTriggerCharacters=false/)
+  assert.match(log,/proposed inlineEdits=true terminal=true/)
+  assert.doesNotMatch(log,/secret|private|fake/)
+  await s.request('secret_command\nnext')
+  assert.match(s.output.at(-1),/result=terminal-input .*reason=multiline/)
+  assert.doesNotMatch(s.output.at(-1),/frames=|http=|secret/)
+  await s.request(' ')
+  assert.match(s.output.at(-1),/reason=blank/)
+  const provider=s.provider
+  await s.command('toggleTerminal')
+  await provider.provideTerminalCompletions(s.terminal,{}, {})
+  assert.match(s.output.at(-1),/result=provider-disabled/)
+})
+
+test('debug traces separate input matching from native acceptance, continuations and cancellation',async()=>{
+  const s=await streamingEditor()
+  pushFrame(s.stream,ranged(2,2,'hello'))
+  pushFrame(s.stream,ranged(3,2,'world'))
+  pushFrame(s.stream,{},2)
+  s.stream.push(null)
+  await s.requestDone
+  const [first]=s.inlineItems()
+  s.inline.handleDidShowCompletionItem(first)
+  s.insert('hello')
+  assert.doesNotMatch(s.output.join(' '),/event=accepted/)
+  s.inline.handleEndOfLifetime(first,{kind:0})
+  const [second]=s.inlineItems()
+  s.insert('\nworld')
+  s.inline.handleEndOfLifetime(second,{kind:2})
+  await tick()
+  await s.command('dismiss')
+  const log=s.output.join('\n')
+  assert.match(log,/event=preview kind=ghost/)
+  assert.match(log,/event=inline-triggered/)
+  assert.match(log,/event=accepted edit=1\/2/)
+  assert.match(log,/event=edit-matched edit=2\/2/)
+  assert.match(log,/event=inline-ended .*reason=ignored/)
+  assert.equal(s.output.filter(line=>line.includes('event=accepted')).length,1)
+  assert.match(log,/#2 continuation start parent=1/)
+  s.insert('x')
+  s.move()
+  s.move()
+  assert.match(s.output.at(-1),/result=cancelled stage=debounce .*cause=selection-changed/)
+})
+
+test('diagnostics measure input through visibility and report only recognized network codes',async()=>{
+  const s=await streamingEditor()
+  await s.command('dismiss')
+  await s.requestDone
+  s.deferred=false
+  s.insert('x')
+  await wait(420)
+  s.inline.handleDidShowCompletionItem(s.inlineItems()[0])
+  const log=s.output.join('\n')
+  assert.match(log,/auto result=inline .*debounceMs=\d+.*firstDataMs=\d+/)
+  assert.ok(Number(/inputToShownMs=(\d+)/.exec(log)?.[1])>=320)
+  await s.command('dismiss')
+  s.connections.at(-1).emit('goaway')
+  for(const code of ['ECONNRESET','secret_code']){
+    s.connect=()=>{throw Object.assign(Error('secret_message'),{code})}
+    await s.command('suggest')
+    if(code==='ECONNRESET')assert.match(s.output.at(-1),/code=ECONNRESET/)
+  }
+  assert.doesNotMatch(s.output.join(' '),/secret|private|fake/)
+})
+
 test('verbose output separates empty responses, filtered edits, errors and inline handoff without data',async()=>{
   const s=await session([])
   shellEditor(s)
@@ -737,7 +822,7 @@ test('verbose output separates empty responses, filtered edits, errors and inlin
     void s.command('toggleLog')
   }
   await s.command('suggest')
-  assert.match(s.output.at(-1),/logging enabled/)
+  assert.match(s.output.at(-1),/^env proposed /)
 })
 
 test('terminal logging omits sensitive input and identifies filtered output',async()=>{
@@ -748,7 +833,15 @@ test('terminal logging omits sensitive input and identifies filtered output',asy
   assert.equal(s.sent[0]?.contents,'export API_KEY=test-value')
   s.frames=[[0,{text:'\nsecret_output'}],[2,{}]]
   await s.request('git lo')
-  assert.match(s.output.at(-1),/terminal result=terminal-filtered/)
+  assert.match(s.output.at(-1),/terminal result=terminal-filtered .*reason=multiline/)
+  for(const [frames,reason] of [
+    [[{text:'a\x1b'}],'control-character'], [[{text:' '}],'blank'],
+    [[ranged(1,1,'git status')],'replacement'], [[ranged(1,1,'git loX'),ranged(2,1,'Y')],'multiple-edits']
+  ]){
+    s.frames=[...frames.map(f=>[0,f]),[2,{}]]
+    assert.deepEqual(await s.request('git lo'),[])
+    assert.match(s.output.at(-1),new RegExp('result=terminal-filtered .*reason='+reason))
+  }
   assert.doesNotMatch(s.output.join(' '),/API_KEY|test-value|secret|git lo|fake/)
 })
 
@@ -842,7 +935,7 @@ test('logging belongs to one activation, even with a legacy setting, and show ev
   await s.command('toggleLog')
   await s.command('toggleLog')
   s.inline.handleDidShowCompletionItem(item)
-  assert.match(s.output.at(-1),/logging enabled/)
+  assert.match(s.output.at(-1),/^env proposed /)
 })
 
 function pushFrame(stream,obj,flag=0) {
@@ -950,7 +1043,8 @@ test('a truncated stream retracts pending previews, deletion waits for complete 
   s.stream.push(null)
   await s.requestDone
   assert.equal(s.inlineItems().length,0)
-  assert.match(s.output.at(-1),/issue=missing-end/)
+  assert.match(s.output.at(-2),/result=failed stage=decode .*issue=missing-end/)
+  assert.match(s.output.at(-1),/event=dismissed .*reason=failed/)
   const t=await streamingEditor()
   pushFrame(t.stream,ranged(1,1,''))
   await tick()
@@ -1029,8 +1123,8 @@ test('real loopback HTTP/2 multiplexes editor and terminal, cancelling only the 
   assert.equal((await s.request('git lo')).length,1)
   assert.equal(connections,1)
   assert.equal(streams,3)
-  assert.match(s.output.join(' '),/result=cancelled .*cause=dismissed/)
-  assert.match(s.output.at(-1),/connection=reused/)
+  assert.match(s.output.join('\n'),/result=cancelled .*connectMs=\d+ firstDataMs=\d+ cause=dismissed/)
+  assert.match(s.output.at(-1),/connection=reused .*debounceMs=\d+ connectMs=- firstDataMs=\d+/)
   await s.command('signOut')
 })
 
@@ -1166,9 +1260,13 @@ test('moving away or dismissing before the debounce deadline suppresses automati
   await s.command('dismiss')
   await s.requestDone
   s.insert('x')
+  await s.command('toggleLog')
+  await s.command('toggleLog')
+  const last=s.output.length
   s.move()
   await wait(370)
   assert.equal(s.sent.length,1)
+  assert.equal(s.output.length,last)
   s.insert('y')
   await s.command('dismiss')
   await wait(370)
@@ -1271,6 +1369,7 @@ test('ungranted or disabled inline edits keep the fallback and highlight both sn
   for(const grants of [[],['inlineCompletionsAdditions']]){
     const s=await session(grants,undefined,{}, {'editor.enabled':true,'inlineSuggest.enabled':!grants.length})
     const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
+    await s.command('toggleLog')
     const blocks=[],commands=[]
     s.vscode.MarkdownString=class {
       appendText(){}
@@ -1288,6 +1387,8 @@ test('ungranted or disabled inline edits keep the fallback and highlight both sn
     assert.ok(commands.includes('editor.action.showHover'))
     await s.command('dismiss')
     assert.ok(commands.includes('editor.action.hideHover'))
+    assert.match(s.output.join('\n'),/event=preview kind=decoration .*visibility=unavailable/)
+    assert.match(s.output.at(-1),/event=dismissed .*reason=dismiss-command/)
   }
 })
 
@@ -1298,6 +1399,7 @@ test('another provider showing an edit cannot arm our pending Tab or accept comm
   doc.positionAt=()=>pos
   const keys={}
   let applied=0
+  await s.command('toggleLog')
   editor.edit=async()=>{applied++;return true}
   s.vscode.commands.executeCommand=async (name,key,value)=>{if(name==='setContext')keys[key]=value}
   const provide=()=>s.inline.provideInlineCompletionItems(doc,pos)[0]
@@ -1323,9 +1425,12 @@ test('another provider showing an edit cannot arm our pending Tab or accept comm
   assert.equal(keys['cursorTab.pending'],false)
   await s.command('accept')
   assert.equal(applied,0)
-  s.inline.handleDidShowCompletionItem(provide())
+  const final=provide()
+  s.inline.handleDidShowCompletionItem(final)
   await s.command('accept')
+  s.inline.handleEndOfLifetime(final,{kind:0})
   assert.equal(applied,1)
+  assert.equal(s.output.filter(x=>x.includes('event=accepted edit=1/1')).length,1)
   await s.command('dismiss')
 })
 

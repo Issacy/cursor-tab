@@ -1,7 +1,7 @@
 import { Minimatch } from 'minimatch';
 import { createPreview } from './preview';
 import { Connections } from './connections';
-import { registerLogging, type EditorOrigin, type Trace } from './logging';
+import { registerLogging, type CancelCause, type EditorOrigin, type InputTime, type Trace } from './logging';
 import * as vs from 'vscode';
 import { hasApi, registerProposals } from './proposals';
 import { registerTerminal } from './terminal';
@@ -11,6 +11,7 @@ import { Edit, HttpFailure, InvalidResponse, predict, TabDenied } from './transp
 
 const secret = 'cursorTab.accessToken';
 type Debounce = {
+    inputAt?: InputTime;
     editor: vs.TextEditor;
     version: number;
     start: number;
@@ -31,6 +32,8 @@ type Batch = {
     first?: 'inline' | 'next-edit';
 };
 type Pending = {
+    index: number;
+    confirmed?: boolean;
     prefix?: string;
     armed?: boolean;
     hover?: boolean;
@@ -49,7 +52,10 @@ export function activate(context: vs.ExtensionContext) {
     status.name = 'Cursor Tab';
     const preview = createPreview(context);
     let canUseInlineEdits = hasApi(context, 'inlineCompletionsAdditions');
-    const log = registerLogging(context);
+    const log = registerLogging(context, () => ({
+        auth: loginState, editor: editorEnabled(), inlineEdits: canUseInlineEdits,
+        exclusion: exclusionTarget !== undefined, terminal
+    }));
     const config = () => workspace.getConfiguration('cursorTab');
     let session = new AbortController();
     const editorEnabled = () => !session.signal.aborted && config().get<boolean>('editor.enabled', false) === true;
@@ -143,6 +149,7 @@ export function activate(context: vs.ExtensionContext) {
     function triggerInline(p: Pending) {
         const trigger = () => {
             if (pending === p && p.version === p.editor.document.version) {
+                p.trace?.event('inline-triggered', p.index);
                 void commands.executeCommand('editor.action.inlineSuggest.trigger');
             }
         };
@@ -150,17 +157,28 @@ export function activate(context: vs.ExtensionContext) {
         else trigger();
     }
 
-    function clear(hideInline = false, cause = 'reset') {
+    function cancelWait(wait: Debounce, cause: CancelCause) {
+        if (wait.inputAt === undefined) return;
+        const trace = log.begin('auto', undefined, wait.inputAt);
+        if (!trace) return;
+        trace.stage = 'debounce';
+        trace.cancelled(cause);
+    }
+
+    function clear(hideInline = false, cause: CancelCause = 'reset') {
         clearTimeout(timer);
+        if (debounce) cancelWait(debounce, cause);
+        if (active?.done && !pending && active.settling) active.trace?.event('cancelled', active.accepted, cause);
         debounce = undefined;
         active?.controller.abort(cause);
         active = undefined;
         setContext('active', false);
-        clearPreview(hideInline);
+        clearPreview(hideInline, cause);
     }
 
-    function clearPreview(hideInline: boolean) {
+    function clearPreview(hideInline: boolean, cause?: CancelCause) {
         if (pending) {
+            if (cause) pending.trace?.event('dismissed', pending.index, cause === 'dismissed' ? 'dismiss-command' : cause);
             if (hideInline && pending.kind !== 'decoration' && pending.editor === window.activeTextEditor) {
                 const hide = hiding = commands.executeCommand('editor.action.inlineSuggest.hide');
                 const release = () => { if (hiding === hide) hiding = undefined; };
@@ -276,14 +294,14 @@ export function activate(context: vs.ExtensionContext) {
             return clear(true, 'editor-changed');
         }
         if (queue.length) {
-            if (batch.accepted) trace?.event('next-queued');
+            if (batch.accepted) trace?.event('next-queued', batch.accepted + 1);
             batch.first ??= queue[0].start === batch.anchor && queue[0].end === batch.anchor ? 'inline' : 'next-edit';
             update();
-            present(editor, queue, trace);
+            present(batch);
         } else if (batch.done) {
             active = undefined;
             if (batch.accepted) {
-                void request(editor, 'continuation');
+                void request(editor, 'continuation', trace);
                 return;
             }
             update();
@@ -291,7 +309,8 @@ export function activate(context: vs.ExtensionContext) {
         }
     }
 
-    function present(editor: vs.TextEditor, queue: Edit[], trace?: Trace) {
+    function present(batch: Batch) {
+        const { editor, queue, trace } = batch;
         const doc = editor.document;
         const edit = queue[0];
         if (!edit || !eligible(editor) || editor !== window.activeTextEditor) return;
@@ -301,8 +320,8 @@ export function activate(context: vs.ExtensionContext) {
             const enabled = workspace.getConfiguration('editor', doc).get('inlineSuggest.enabled', true);
             kind = canUseInlineEdits && enabled ? 'edit' : 'decoration';
         }
-        pending = { editor, version: doc.version, queue, kind, trace };
-        trace?.presented();
+        pending = { editor, version: doc.version, queue, kind, trace, index: batch.accepted + 1 };
+        trace?.presented(kind, pending.index, kind !== 'decoration' && canUseInlineEdits);
         if (inline) {
             setContext('inline', true);
             triggerInline(pending);
@@ -334,6 +353,12 @@ export function activate(context: vs.ExtensionContext) {
         }
     }
 
+    function confirmed(p: Pending) {
+        if (p.confirmed) return;
+        p.confirmed = true;
+        p.trace?.event('accepted', p.index);
+    }
+
     async function accept() {
         const p = pending;
         if (!p || p.kind === 'ghost' || p.applying || (p.kind === 'edit' && !p.shown)) return;
@@ -343,7 +368,7 @@ export function activate(context: vs.ExtensionContext) {
         const edit = queue[0];
         const start = doc.positionAt(edit.start);
         if (!editor.selection.active.isEqual(start)) {
-            p.trace?.event('jump');
+            p.trace?.event('jump', p.index);
             if (active) active.anchor = edit.start;
             p.armed = true;
             editor.selection = new vs.Selection(start, start);
@@ -354,19 +379,21 @@ export function activate(context: vs.ExtensionContext) {
         p.applying = true;
         const end = doc.positionAt(edit.end);
         try {
-            if (!await editor.edit(b => b.replace(new vs.Range(start, end), edit.text)) && pending === p) clear();
-        } catch { if (pending === p) clear(); }
+            if (await editor.edit(b => b.replace(new vs.Range(start, end), edit.text))) confirmed(p);
+            else if (pending === p) clear(false, 'apply-failed');
+        } catch { if (pending === p) clear(false, 'apply-failed'); }
     }
 
-    async function request(editor: vs.TextEditor, origin: EditorOrigin = 'auto') {
+    async function request(editor: vs.TextEditor, origin: EditorOrigin = 'auto', parent?: Trace, inputAt?: InputTime) {
         const manual = origin === 'manual';
-        const trace = log.begin(origin);
+        const trace = log.begin(origin, parent, inputAt);
         const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor, !manual);
         if (reason) {
-            trace?.finish(reason);
+            trace?.finish(reason, editor.document);
             if (origin === 'continuation') setContext('active', false);
             return;
         }
+        trace?.start();
         clear(true, 'superseded');
         setContext('active', true);
         const controller = new AbortController();
@@ -399,7 +426,7 @@ export function activate(context: vs.ExtensionContext) {
                 retract() {
                     if (active !== batch) return;
                     batch.queue.length = 0;
-                    clearPreview(true);
+                    clearPreview(true, 'retracted');
                 }
             });
             if (active !== batch) return trace?.failure(signal, false);
@@ -409,9 +436,9 @@ export function activate(context: vs.ExtensionContext) {
             if (edits.length) trace?.finish(batch.first ?? 'stale');
             else trace?.empty();
         } catch (error) {
-            trace?.failure(signal, error instanceof TabDenied);
+            trace?.failure(signal, error instanceof TabDenied, error);
             if (active !== batch) return;
-            clear(true);
+            clear(true, 'failed');
             if (error instanceof TabDenied) {
                 accessDenied();
             } else {
@@ -480,7 +507,7 @@ export function activate(context: vs.ExtensionContext) {
                 if (partial) {
                     // Subsequent offsets already include the entire prediction.
                     p.prefix = (p.prefix ?? '') + change.text;
-                    p.trace?.event('prefix-matched');
+                    p.trace?.event('prefix-matched', p.index);
                     p.version = batch.version;
                     batch.queue[0] = { start: batch.anchor, end: batch.anchor,
                         text: edit.text.slice(change.text.length) };
@@ -489,7 +516,7 @@ export function activate(context: vs.ExtensionContext) {
                     });
                     return;
                 }
-                p.trace?.event('edit-matched');
+                p.trace?.event('edit-matched', p.index);
                 batch.queue.shift();
                 batch.accepted++;
                 // VS Code may keep the caret at the start of a replaced range.
@@ -510,21 +537,23 @@ export function activate(context: vs.ExtensionContext) {
         clear(p?.kind === 'edit', 'document-changed');
         const skip = documentSkipReason(event.document, true);
         if (skip) {
-            log.begin('auto')?.finish(skip);
+            log.begin('auto')?.finish(skip, event.document);
             return;
         }
         if (event.reason || event.contentChanges.length !== 1) {
             log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
             return;
         }
-        const wait = debounce = { editor, version: event.document.version, start: change.rangeOffset,
+        const wait = debounce = { editor, inputAt: log.inputTime(),
+            version: event.document.version, start: change.rangeOffset,
             end: change.rangeOffset + change.text.length, anchor: undefined as number | undefined };
         setContext('active', true);
         timer = setTimeout(() => {
             if (debounce !== wait) return;
             debounce = undefined;
             setContext('active', false);
-            if (sameInput(wait)) void request(editor);
+            if (sameInput(wait)) void request(editor, 'auto', undefined, wait.inputAt);
+            else cancelWait(wait, 'selection-changed');
         }, 350);
     }
 
@@ -571,15 +600,30 @@ export function activate(context: vs.ExtensionContext) {
                 const entry = inlineOwners.get(item);
                 if (!entry) return;
                 const { owner, anchor } = entry;
-                owner.trace?.event('inline-shown');
+                owner.trace?.event('inline-shown', owner.index);
                 if (owner.kind === 'edit' && owner === pending && active?.anchor === anchor &&
                     owner.editor === window.activeTextEditor && owner.version === owner.editor.document.version) {
                     owner.shown = item;
                     setContext('pending', true);
                 }
             },
-            handleEndOfLifetime(item: vs.InlineCompletionItem) {
+            handleEndOfLifetime(item: vs.InlineCompletionItem, reason?: {
+                kind: number; supersededBy?: vs.InlineCompletionItem; userTypingDisagreed?: boolean;
+            }) {
+                const owner = inlineOwners.get(item)?.owner;
                 inlineOwners.delete(item);
+                if (owner?.trace) {
+                    const kinds = (vs as typeof vs & {
+                        InlineCompletionEndOfLifeReasonKind?: { Accepted: number; Rejected: number; Ignored: number }
+                    }).InlineCompletionEndOfLifeReasonKind;
+                    if (reason && kinds && reason.kind === kinds.Accepted) confirmed(owner);
+                    else if (reason && kinds && reason.kind === kinds.Rejected) {
+                        owner.trace.event('inline-ended', owner.index, 'rejected');
+                    } else if (reason && kinds && reason.kind === kinds.Ignored) {
+                        owner.trace.event('inline-ended', owner.index, reason.supersededBy ? 'replaced' :
+                            reason.userTypingDisagreed ? 'typing' : 'ignored');
+                    } else owner.trace.event('inline-ended', owner.index, 'unknown');
+                }
                 if (pending?.shown === item) {
                     pending.shown = undefined;
                     setContext('pending', false);
@@ -596,7 +640,7 @@ export function activate(context: vs.ExtensionContext) {
             const item: vs.InlineCompletionItem & { isInlineEdit?: boolean } =
                 new vs.InlineCompletionItem(edit.text, range);
             if (p.kind === 'edit') item.isInlineEdit = true;
-            p.trace?.event('inline-provided');
+            p.trace?.event('inline-provided', p.index);
             inlineOwners.set(item, { owner: p, anchor: active.anchor });
             return [item];
         }
@@ -668,7 +712,7 @@ export function activate(context: vs.ExtensionContext) {
             ? request(window.activeTextEditor, 'manual') : log.begin('manual')?.finish('inactive')),
         commands.registerCommand('cursorTab.accept', accept),
         commands.registerCommand('cursorTab.dismiss', () => clear(true, 'dismissed')),
-        workspace.onDidChangeWorkspaceFolders(() => clear(true)),
+        workspace.onDidChangeWorkspaceFolders(() => clear(true, 'workspace-changed')),
         workspace.onDidOpenTextDocument(doc => {
             // VS Code reopens the document when its language mode changes.
             if (doc === window.activeTextEditor?.document) clear(true, 'editor-changed');

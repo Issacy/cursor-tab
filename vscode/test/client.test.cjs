@@ -104,3 +104,30 @@ test('ambiguous edits to an empty file and payload-free edit blocks do not retur
   assert.throws(()=>planEdits('',candidates.slice(0,2),0,{editor:true}))
   await assert.rejects(decode([frame({text:'first',doneEdit:true}),frame({beginEdit:true}),frame({doneEdit:true}),frame({},2)]))
 })
+
+test('late invalid shell predictions retain consecutive caret inserts only in the editor',async()=>{
+  const source=('x'.repeat(24)+'\n').repeat(5)+'# for\n'+Array(15).fill('# end').join('\n').padEnd(301,' ')
+  assert.equal(source.length,432)
+  const range=(first,last)=>({rangeToReplace:{startLineNumber:first,endLineNumberInclusive:last}})
+  const prefix=[frame({...range(6,6),text:'# for'+'x'.repeat(28),doneEdit:true}),
+    frame({...range(7,6),text:'y'.repeat(150),doneEdit:true})]
+  const end=frame({},2)
+  for (const tail of [
+    [frame({...range(14,26),text:'',doneEdit:true})],
+    [frame({...range(19,25),text:'z'.repeat(202),doneEdit:true}),frame({...range(16,18),text:'other',doneEdit:true})],
+    [frame({beginEdit:true}),frame(range(14,19)),frame({doneEdit:true})]
+  ]) {
+    const wire=[...prefix,...tail,end]
+    const items=await decode(wire,undefined,true)
+    assert.throws(()=>planEdits(source,items,130))
+    assert.throws(()=>planEdits(source,items,131,{editor:true}))
+    assert.deepEqual(planEdits(source,items,130,{editor:true}),[
+      {start:130,end:130,text:'x'.repeat(28)},{start:159,end:159,text:'y'.repeat(150)+'\n'}])
+    await assert.rejects(decode(wire.slice(0,-1),undefined,true))
+  }
+  await assert.rejects(decode([...prefix,frame(range(14,19)),end],undefined,true))
+  await assert.rejects(decode([...prefix,frame({...range(14,19),doneEdit:true}),end]))
+  for (const second of [{first:7,last:7,text:''},{first:10,last:9,text:'other'}]) {
+    assert.throws(()=>planEdits(source,[{first:6,last:6,text:'# for x'},second,{first:14,last:26,text:''}],130,{editor:true}))
+  }
+})

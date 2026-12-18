@@ -1,13 +1,13 @@
+import type { Logging } from './logging';
 import * as vs from 'vscode';
 import { hasApi } from './proposals';
 
-function options(context: vs.ExtensionContext) {
+function options(context: vs.ExtensionContext, log: Logging) {
     const config = vs.workspace.getConfiguration('cursorTab');
     const state = (enabled: boolean) => enabled ? vs.l10n.t('On') : vs.l10n.t('Off');
     const terminal = config.get<boolean>('terminal.enabled', false) === true;
     const exclude = config.get<boolean>('excludeCopilot', true);
     const remind = config.get<boolean>('remindProposedApi', true);
-    const verbose = config.get<boolean>('verbose', false) === true;
     return [
         {
             label: vs.l10n.t('Editor suggestions'),
@@ -39,26 +39,26 @@ function options(context: vs.ExtensionContext) {
         },
         {
             label: vs.l10n.t('Debug logging'),
-            description: state(verbose),
-            detail: vs.l10n.t('Show timing, response counts and outcomes in Output without file or command contents.'),
+            description: state(log.enabled),
+            detail: vs.l10n.t('Log timing and outcomes in this window until reload. File and command contents are excluded.'),
             run: () => vs.commands.executeCommand('cursorTab.toggleLog')
         }
     ];
 }
 
-export function showOptions(context: vs.ExtensionContext) {
+export function showOptions(context: vs.ExtensionContext, log: Logging) {
     const picker = vs.window.createQuickPick<ReturnType<typeof options>[number]>();
     picker.title = vs.l10n.t('Cursor Tab Options');
     picker.placeholder = vs.l10n.t('Select an option to toggle it');
     picker.matchOnDetail = true;
     picker.ignoreFocusOut = true;
-    picker.items = options(context);
+    picker.items = options(context, log);
     let closed = false;
 
     function refresh() {
         if (closed) return;
         const index = picker.items.indexOf(picker.activeItems[0]);
-        picker.items = options(context);
+        picker.items = options(context, log);
         if (index >= 0) picker.activeItems = [picker.items[index]];
     }
 

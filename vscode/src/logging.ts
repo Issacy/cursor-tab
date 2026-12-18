@@ -55,7 +55,7 @@ export class Trace {
     }
 
     rejected(index: number, reason: string, keep: boolean) {
-        const known = ['invalid-range', 'ambiguous-empty', 'nonpositive', 'reversed', 'out-of-bounds', 'overlap'];
+        const known = ['missing-text', 'invalid-range', 'ambiguous-empty', 'nonpositive', 'reversed', 'out-of-bounds', 'overlap'];
         this.detail = ` candidate=${index + 1} issue=${known.includes(reason) ? reason : 'unknown'} fallback=${keep ? 'caret' : 'none'}`;
     }
 
@@ -64,7 +64,7 @@ export class Trace {
         this.write('offsets=' + edits.map(e => `${e.start}..${e.end}(${e.text.length})`).join(','));
     }
 
-    event(action: 'inline-provided' | 'jump' | 'next-queued' | 'edit-matched') {
+    event(action: 'inline-provided' | 'inline-shown' | 'jump' | 'next-queued' | 'edit-matched') {
         this.write(`event=${action}`);
     }
 
@@ -108,35 +108,23 @@ export function registerLogging(context: vs.ExtensionContext) {
     let output: vs.OutputChannel | undefined;
     let session = 0;
     let sequence = 0;
-    const config = () => vs.workspace.getConfiguration('cursorTab');
     const channel = () => output ??= vs.window.createOutputChannel('Cursor Tab');
     let enabled = false;
 
-    function refresh() {
-        const next = config().get<boolean>('verbose', false) === true;
-        if (next === enabled) return;
-        enabled = next;
-        session++;
-        if (enabled) channel().appendLine(vs.l10n.t('Cursor Tab diagnostic logging enabled.'));
-        else output?.appendLine(vs.l10n.t('Cursor Tab diagnostic logging disabled.'));
-    }
-
     context.subscriptions.push(
-        vs.commands.registerCommand('cursorTab.toggleLog', async () => {
-            const settings = config();
-            const next = settings.get<boolean>('verbose', false) !== true;
-            await settings.update('verbose', next, vs.ConfigurationTarget.Global);
-            refresh();
-            if (next) channel().show(true);
+        vs.commands.registerCommand('cursorTab.toggleLog', () => {
+            enabled = !enabled;
+            session++;
+            if (enabled) {
+                channel().appendLine(vs.l10n.t('Cursor Tab diagnostic logging enabled for this window until reload.'));
+                channel().show(true);
+            } else output?.appendLine(vs.l10n.t('Cursor Tab diagnostic logging disabled.'));
         }),
         vs.commands.registerCommand('cursorTab.showLog', () => channel().show(true)),
-        vs.workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('cursorTab.verbose')) refresh();
-        }),
         { dispose() { enabled = false; session++; output?.dispose(); } }
     );
-    refresh();
     return {
+        get enabled() { return enabled; },
         begin(origin: Origin) {
             if (!enabled) return;
             const generation = session;

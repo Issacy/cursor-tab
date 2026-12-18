@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -81,12 +81,6 @@
           "scope": "application",
           "default": false,
           "markdownDescription": "%config.editor.enabled%"
-        },
-        "cursorTab.verbose": {
-          "type": "boolean",
-          "scope": "application",
-          "default": false,
-          "markdownDescription": "%config.verbose%"
         }
       }
     },

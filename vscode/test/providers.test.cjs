@@ -13,6 +13,7 @@ function session(grants, root, messages = {}, initial = {}) {
   const event = () => ({dispose(){}})
   const events = new EventEmitter()
   const vscode = {
+    InlineCompletionItem:class {}, Range:class {},
     l10n:{t:(key,...args)=>(messages[key]??key).replace(/\{(\d+)\}/g,(_,n)=>args[n])},
     env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
     RelativePattern:class {constructor(root){this.root=root}}, Uri:{parse:v=>({fsPath:v})},
@@ -33,6 +34,7 @@ function session(grants, root, messages = {}, initial = {}) {
       }
     },
     languages:{registerInlineCompletionItemProvider(selector,provider,metadata){
+      state.inline=provider
       state.metadata=metadata
       return {dispose(){state.metadata=undefined}}
     }},
@@ -55,7 +57,7 @@ function session(grants, root, messages = {}, initial = {}) {
       stream.end=data=>{
         state.sent.push(JSON.parse(data.subarray(5)).currentFile)
         queueMicrotask(()=>{
-          stream.emit('response',{':status':200})
+          stream.emit('response',{':status':state.httpStatus??200})
           state.beforeFrames?.()
           for(const [flag,obj] of state.frames ?? [[0,{text:'g --all'}],[2,{}]]) {
             const data=Buffer.from(JSON.stringify(obj))
@@ -262,7 +264,7 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   await pick(4)
   assert.equal(picker.items[4].description,off)
   await s.command('showLog')
-  assert.equal(s.config.verbose,false)
+  assert.equal(s.config.verbose,undefined)
   assert.equal(prompts,before)
   assert.equal(opens,1)
   picker.hide()
@@ -303,11 +305,10 @@ function shellEditor(s) {
 
 test('editor enablement survives reload, covers multiple roots and honors scope and sign out', async()=>{
   const manifest=require('../package.json')
-  for(const key of ['cursorTab.editor.enabled','cursorTab.verbose']){
-    const setting=manifest.contributes.configuration.properties[key]
-    assert.equal(setting.default,false)
-    assert.equal(setting.scope,'application')
-  }
+  assert.equal(manifest.contributes.configuration.properties['cursorTab.verbose'],undefined)
+  const setting=manifest.contributes.configuration.properties['cursorTab.editor.enabled']
+  assert.equal(setting.default,false)
+  assert.equal(setting.scope,'application')
   const first=session([])
   await first.command('toggle')
   const s=session([],undefined,{},first.config)
@@ -342,7 +343,7 @@ test('verbose output separates empty responses, filtered edits, errors and inlin
   s.frames=[[2,{}]]
   await s.command('suggest')
   assert.equal(s.output,undefined)
-  await s.vscode.workspace.getConfiguration().update('verbose',true)
+  await s.command('toggleLog')
   await s.command('showLog')
   assert.equal(s.shown,true)
   const cases=[
@@ -360,15 +361,14 @@ test('verbose output separates empty responses, filtered edits, errors and inlin
     assert.match(s.output.at(-1),pattern)
   }
   assert.doesNotMatch(s.output.join(' '),/fake|secret|private|path\.sh|arbitrary/)
-  await s.vscode.workspace.getConfiguration().update('verbose',false)
+  await s.command('toggleLog')
   const length=s.output.length
   await s.command('suggest')
   assert.equal(s.output.length,length)
-  const config=s.vscode.workspace.getConfiguration()
-  await config.update('verbose',true)
+  await s.command('toggleLog')
   s.beforeFrames=()=>{
-    void config.update('verbose',false)
-    void config.update('verbose',true)
+    void s.command('toggleLog')
+    void s.command('toggleLog')
   }
   await s.command('suggest')
   assert.match(s.output.at(-1),/logging enabled/)
@@ -376,6 +376,7 @@ test('verbose output separates empty responses, filtered edits, errors and inlin
 
 test('terminal logging omits sensitive input and identifies filtered output',async()=>{
   const s=session(['terminalCompletionProvider'],undefined,{}, {verbose:true})
+  await s.command('toggleLog')
   await s.command('toggleTerminal')
   await s.request('echo $env:API_KEY')
   assert.match(s.output.at(-1),/terminal result=terminal-input/)
@@ -425,11 +426,12 @@ test('log commands toggle directly, viewing is read only and invalid edits have 
   const s=session([],undefined,{}, {'editor.enabled':true})
   shellEditor(s)
   s.vscode.window.showInformationMessage=()=>assert.fail('unexpected prompt')
-  s.vscode.window.showWarningMessage=message=>assert.match(message,/Connection failed/)
+  const warnings=[]
+  s.vscode.window.showWarningMessage=message=>warnings.push(message)
   await s.command('showLog')
   assert.equal(s.config.verbose,undefined)
   await s.command('toggleLog')
-  assert.equal(s.config.verbose,true)
+  assert.equal(s.config.verbose,undefined)
   const edit=(first,last,text)=>[0,{beginEdit:true,rangeToReplace:{startLineNumber:first,endLineNumberInclusive:last},text,doneEdit:true}]
   s.frames=[edit(2,2,'secret_primary'),edit(2,2,'private_secondary'),[2,{}]]
   await s.command('suggest')
@@ -441,11 +443,38 @@ test('log commands toggle directly, viewing is read only and invalid edits have 
   s.frames=[[0,{text:{hidden:'private_error'}}],[2,{}]]
   await s.command('suggest')
   assert.match(s.output.at(-1),/result=failed stage=decode .*issue=text-type/)
+  s.httpStatus=429
+  await s.command('suggest')
+  assert.match(warnings[0],/edits do not match/)
+  assert.match(warnings[1],/Invalid response format/)
+  assert.match(warnings[2],/HTTP 429/)
   assert.doesNotMatch(s.output.join(' '),/secret|private|test-only|fake|path\.sh/)
   await s.command('toggleLog')
-  assert.equal(s.config.verbose,false)
+  assert.equal(s.config.verbose,undefined)
   const n=s.output.length
   await s.command('showLog')
   await s.command('suggest')
   assert.equal(s.output.length,n)
+})
+
+test('logging belongs to one activation, even with a legacy setting, and show events follow their own request',async()=>{
+  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,verbose:true})
+  const doc=shellEditor(s)
+  await s.command('suggest')
+  assert.equal(s.output,undefined)
+  await s.command('toggleLog')
+  await s.command('suggest')
+  const [item]=s.inline.provideInlineCompletionItems(doc,s.vscode.window.activeTextEditor.selection.active)
+  assert.match(s.output.at(-1),/#1 manual event=inline-provided/)
+  s.inline.handleDidShowCompletionItem(item)
+  assert.match(s.output.at(-1),/#1 manual event=inline-shown/)
+  const reload=session([],undefined,{},s.config)
+  shellEditor(reload)
+  await reload.command('suggest')
+  assert.equal(reload.output,undefined)
+  assert.equal(reload.inline.handleDidShowCompletionItem,undefined)
+  await s.command('toggleLog')
+  await s.command('toggleLog')
+  s.inline.handleDidShowCompletionItem(item)
+  assert.match(s.output.at(-1),/logging enabled/)
 })

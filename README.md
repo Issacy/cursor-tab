@@ -8,7 +8,7 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Try it
 
-1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.10.vsix` from a local build.
+1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.11.vsix` from a local build.
 2. Open a code file in a trusted local folder. Run **Cursor Tab: Sign In via Browser** and approve the login. You can cancel it in VS Code.
 3. Click the status bar arrow labeled **Off** or run **Cursor Tab: Toggle Global Editor Suggestions**. Review the data notice. One confirmation enables suggestions across all trusted local projects, including future projects. The choice persists after restarts and updates. Turn it off with the same command.
 4. Type and pause for 350 ms or run **Cursor Tab: Request Suggestion**. For easier testing, turn on VS Code inline suggestions and pause other completion providers.
@@ -26,11 +26,11 @@ Press Ctrl+Shift+P and run **Cursor Tab: Options**. Choose an item to toggle edi
 
 ## Debug logging
 
-Run **Cursor Tab: Toggle Debug Logging** or select **Debug logging** in **Cursor Tab: Options**. The same action turns it off. Enabling opens **Output → Cursor Tab** immediately. **Cursor Tab: Show Debug Log** only opens the output. The user setting `cursorTab.verbose` defaults to off and persists across restarts.
+Run **Cursor Tab: Toggle Debug Logging** or select **Debug logging** in **Cursor Tab: Options**. The same action turns it off. Enabling opens **Output → Cursor Tab** immediately. **Cursor Tab: Show Debug Log** only opens the output. Logging applies only to this window and turns off on reload or restart. The previous setting `cursorTab.verbose` is ignored. Turning logging off leaves existing output intact.
 
 Each request has a local number, trigger, elapsed milliseconds, HTTP status when available, frame counts, candidates and edits. `no-frames` means only the stream ending arrived. `cursor-only` indicates a cursor target without an edit. `no-text` indicates other frames without text. `empty-text` and `unchanged` indicate no applicable change. For failures check `stage`. An `inline` result means an inline suggestion was requested from VS Code. Display still depends on the editor.
 
-Match entries by request number. The caret and inclusive line spans are one-based. Parentheses show text lengths. Edit offsets are zero-based UTF-16 positions in each successive document. For example, `candidate=2 issue=overlap` indicates a conflicting second range. If the second of two ranges overlaps or goes past the file, `fallback=caret` means only the validated first insertion at the cursor is offered. No replacement is guessed. `inline-provided` records a handoff to VS Code.
+Match entries by request number. The caret and inclusive line spans are one-based. Parentheses show text lengths. Edit offsets are zero-based UTF-16 positions in each successive document. For example, `candidate=2 issue=overlap` indicates a conflicting second range. If a later range overlaps, extends past the document or lacks text, `fallback=caret` indicates that only verified consecutive insertions starting at the caret are offered. The rest are discarded. `inline-provided` records a handoff to VS Code. With the inline completions proposal enabled, `inline-shown` records VS Code reporting that it showed the suggestion.
 
 Logs omit source, paths, commands, suggestion contents, tokens and raw errors. Turning logging off stops new entries without erasing prior output.
 

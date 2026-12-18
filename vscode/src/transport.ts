@@ -2,13 +2,34 @@ import type { DecodeIssue, Trace } from './logging';
 import { connect, constants } from 'node:http2';
 import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
 
-type Candidate = { text: string; first?: number; last?: number };
+type Candidate = { text: string; first?: number; last?: number; missingText?: boolean };
 export type Edit = { start: number; end: number; text: string };
 export type Snapshot = { path: string; language: string; text: string; line: number; column: number; offset: number };
 export class TabDenied extends Error {}
 
 const maxBytes = 1024 * 1024;
-const invalid = () => new Error('Invalid Tab response');
+export class InvalidResponse extends Error {
+    constructor(readonly stage: 'decode' | 'plan') { super('Invalid Tab response'); }
+}
+export class HttpFailure extends Error {
+    constructor(readonly status: number) { super('Tab request failed'); }
+}
+
+// Offsets refer to the document after each preceding insertion.
+function safePrefix(source: string, offset: number, edits: Edit[]) {
+    const eol = source.includes('\r\n') ? '\r\n' : '\n';
+    let inserted = 0;
+    for (const edit of edits) {
+        if (edit.start !== edit.end || !edit.text.trim()) return false;
+        const original = edit.start - inserted;
+        if (original !== offset) {
+            if (!inserted || original !== offset + eol.length || !source.startsWith(eol, offset)) return false;
+            offset = original;
+        }
+        inserted += edit.text.length;
+    }
+    return edits.length > 0;
+}
 
 type PlanOptions = { editor?: boolean; trace?: Trace };
 
@@ -26,24 +47,22 @@ export function planEdits(source: string, candidates: Candidate[], offset: numbe
         if (first === undefined || last === undefined || !Number.isSafeInteger(first) ||
             !Number.isSafeInteger(last) || Math.abs(first) > 0x7fffffff || Math.abs(last) > 0x7fffffff) {
             trace?.rejected(index, 'invalid-range', false);
-            throw invalid();
+            throw new InvalidResponse('plan');
         }
-        const issue = plan.tryReplace(first, last, item.text);
+        const issue = item.missingText ? 'missing-text' : plan.tryReplace(first, last, item.text);
         if (issue) {
-            // A later prediction can refer to lines that do not exist in this snapshot.
-            // Keep only an independent insertion at the caret. Never guess a replacement range.
-            const primary = editor && index === 1 && candidates.length === 2 ? plan.edits()[0] : undefined;
-            const keep = !!primary && primary.start === offset && primary.end === offset &&
-                !!primary.text.trim() && (issue === 'overlap' || issue === 'out-of-bounds');
+            // Discard the failed candidate and its entire suffix. Never guess a replacement.
+            const keep = !!editor && ['overlap', 'out-of-bounds', 'missing-text'].includes(issue) &&
+                safePrefix(source, offset, plan.edits());
             trace?.rejected(index, issue, keep);
-            if (!keep) throw invalid();
+            if (!keep) throw new InvalidResponse('plan');
             break;
         }
     }
     return plan.edits().map(({ start, end, text }) => ({ start, end, text }));
 }
 
-export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace): Promise<Candidate[]> {
+export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace, editor = false): Promise<Candidate[]> {
     const edits: Candidate[] = [];
     let current: Candidate | undefined;
     const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -51,11 +70,15 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     let pending: Buffer = Buffer.alloc(0), total = 0;
     function reject(reason: DecodeIssue): never {
         trace?.decodeError(reason);
-        throw invalid();
+        throw new InvalidResponse('decode');
     }
-    function commit() {
+    function commit(done = false) {
         if (current) {
-            if (!hasText) reject('missing-text');
+            if (!hasText) {
+                // An omitted payload must never become a deletion.
+                if (!editor || !done || !edits.length || current.first === undefined) reject('missing-text');
+                current.missingText = true;
+            }
             if (removeEol) current.text = current.text.replace(/^\r?\n/, '');
             if (edits.length >= 64) reject('candidate-limit');
             edits.push(current);
@@ -114,7 +137,7 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
             }
             if (msg.doneEdit) {
                 if (!current) reject('missing-text');
-                commit();
+                commit(true);
             }
         }
         if (trace) trace.stage = 'stream';
@@ -153,11 +176,11 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal,
         stream.on('response', headers => {
             const status = Number(headers[constants.HTTP2_HEADER_STATUS]);
             trace?.response(status);
-            if (status !== 200) stream.destroy(status === 401 || status === 403 ? new TabDenied() : invalid());
+            if (status !== 200) stream.destroy(status === 401 || status === 403 ? new TabDenied() : new HttpFailure(status));
         });
         stream.end(Buffer.concat([head, data]));
         if (trace) trace.stage = 'stream';
-        const edits = await decode(stream, trace);
+        const edits = await decode(stream, trace, editor);
         signal.throwIfAborted();
         if (trace) {
             trace.stage = 'plan';

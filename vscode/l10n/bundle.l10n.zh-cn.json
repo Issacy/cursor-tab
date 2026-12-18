@@ -26,7 +26,6 @@
   "Tab to apply": "按 Tab 应用修改",
   "Cursor Tab: Enable suggestions and select a supported local code file.": "请开启 Cursor Tab 编辑器补全，并打开支持的本地代码文件。",
   "Cursor Tab: No edit suggested.": "Cursor Tab 暂无修改建议。",
-  "Cursor Tab: Connection failed, timed out, or received an unsupported response.": "Cursor Tab 连接失败、请求超时或响应格式不受支持。",
   "Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.": "Cursor Tab 无法排除 Copilot 补全，已切换到标准行内补全。",
   "Cursor Tab: Local session removed.": "已退出 Cursor Tab 的本地登录。",
   "Cursor Tab: Terminal API unavailable. Check proposed API access and restart VS Code.": "Cursor Tab 无法使用终端 API。请检查实验性 API 授权，然后重新启动 VS Code。",
@@ -53,8 +52,13 @@
   "Cursor receives full file text including unsaved changes, relative paths, language and cursor position as you edit. This stays on across restarts. Turn it off before editing secrets.": "编辑时会向 Cursor 发送文件全文（包括未保存的修改）、相对路径、语言和光标位置。重启后仍会开启。处理敏感信息前请关闭补全。",
   "Applies to all trusted local projects across restarts.": "对所有受信任的本地项目生效，重启后保留。",
   "Debug logging": "调试日志",
-  "Show timing, response counts and outcomes in Output without file or command contents.": "在「输出」中查看耗时、响应数量和结果，不记录文件或命令内容。",
-  "Cursor Tab diagnostic logging enabled.": "已开启 Cursor Tab 调试日志。",
   "Cursor Tab diagnostic logging disabled.": "已关闭 Cursor Tab 调试日志。",
-  "Cursor Tab: Could not update this option.": "Cursor Tab 无法更新此选项。"
+  "Cursor Tab: Could not update this option.": "Cursor Tab 无法更新此选项。",
+  "Cursor Tab: Request timed out after 10 seconds.": "Cursor Tab 请求超时，已等待 10 秒。",
+  "Cursor Tab: Request failed (HTTP {0}).": "Cursor Tab 请求失败（HTTP {0}）。",
+  "Cursor Tab: Suggested edits do not match the document.": "Cursor Tab 返回的编辑范围与当前文件不匹配。",
+  "Cursor Tab: Invalid response format.": "Cursor Tab 返回的响应格式有误。",
+  "Cursor Tab: Request failed. Check the connection.": "Cursor Tab 请求失败，请检查网络连接。",
+  "Cursor Tab diagnostic logging enabled for this window until reload.": "已为当前窗口开启 Cursor Tab 调试日志，重载后自动关闭。",
+  "Log timing and outcomes in this window until reload. File and command contents are excluded.": "仅在当前窗口记录耗时和结果，重载后自动关闭。不记录文件和命令内容。"
 }

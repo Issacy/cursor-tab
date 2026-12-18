@@ -4,7 +4,7 @@ import { hasApi, registerProposals } from './proposals';
 import { registerTerminal } from './terminal';
 import { showOptions } from './options';
 import { login } from './auth';
-import { Edit, predict, TabDenied } from './transport';
+import { Edit, HttpFailure, InvalidResponse, predict, TabDenied } from './transport';
 
 const secret = 'cursorTab.accessToken';
 const maxChars = 100_000;
@@ -231,7 +231,18 @@ export function activate(context: vs.ExtensionContext) {
                 accessDenied();
             } else {
                 update(vs.l10n.t('Request failed'));
-                if (manual) void window.showWarningMessage(vs.l10n.t('Cursor Tab: Connection failed, timed out, or received an unsupported response.'));
+                if (manual) {
+                    const message = signal.reason?.name === 'TimeoutError'
+                        ? vs.l10n.t('Cursor Tab: Request timed out after 10 seconds.')
+                        : error instanceof HttpFailure
+                        ? vs.l10n.t('Cursor Tab: Request failed (HTTP {0}).', error.status)
+                        : error instanceof InvalidResponse
+                        ? error.stage === 'plan'
+                            ? vs.l10n.t('Cursor Tab: Suggested edits do not match the document.')
+                            : vs.l10n.t('Cursor Tab: Invalid response format.')
+                        : vs.l10n.t('Cursor Tab: Request failed. Check the connection.');
+                    void window.showWarningMessage(message);
+                }
             }
         }
     }
@@ -265,13 +276,21 @@ export function activate(context: vs.ExtensionContext) {
         }
     }
 
+    const inlineTraces = new WeakMap<vs.InlineCompletionItem, Trace>();
     const inlineProvider: vs.InlineCompletionItemProvider = {
+        ...(hasApi(context, 'inlineCompletionsAdditions') ? {
+            handleDidShowCompletionItem(item: vs.InlineCompletionItem) {
+                inlineTraces.get(item)?.event('inline-shown');
+            }
+        } : {}),
         provideInlineCompletionItems(doc, pos) {
             const p = pending;
             if (!p?.inline || p.editor !== window.activeTextEditor || doc !== p.editor.document ||
                 doc.version !== p.version || doc.offsetAt(pos) !== p.queue[0].start) return [];
             p.trace?.event('inline-provided');
-            return [new vs.InlineCompletionItem(p.queue[0].text, new vs.Range(pos, pos))];
+            const item = new vs.InlineCompletionItem(p.queue[0].text, new vs.Range(pos, pos));
+            if (p.trace) inlineTraces.set(item, p.trace);
+            return [item];
         }
     };
     type RegisterInline = (selector: vs.DocumentSelector, provider: vs.InlineCompletionItemProvider,
@@ -311,7 +330,7 @@ export function activate(context: vs.ExtensionContext) {
                 clear(true, 'settings-changed');
             } else if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
-        commands.registerCommand('cursorTab.options', () => showOptions(context)),
+        commands.registerCommand('cursorTab.options', () => showOptions(context, log)),
         commands.registerCommand('cursorTab.signIn', signIn),
         commands.registerCommand('cursorTab.signOut', async () => {
             if (session.signal.aborted) return;

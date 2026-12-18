@@ -6,20 +6,10 @@
       <stop offset=".6" stop-color="#121316"/>
       <stop offset="1" stop-color="#09090b"/>
     </linearGradient>
-    <linearGradient id="top" gradientUnits="userSpaceOnUse" x1="-90" y1="-180" x2="90" y2="-66">
+    <linearGradient id="top" gradientUnits="userSpaceOnUse" x1="-7" y1="-8.082904" x2="7" y2="-2.963732">
       <stop stop-color="#f9fafb"/>
       <stop offset=".58" stop-color="#ffffff"/>
       <stop offset="1" stop-color="#c4c7ce"/>
-    </linearGradient>
-    <linearGradient id="spine" x1=".7" y1="0" x2=".14" y2="1">
-      <stop stop-color="#aaafbb"/>
-      <stop offset=".65" stop-color="#787f8e"/>
-      <stop offset="1" stop-color="#4c515e"/>
-    </linearGradient>
-    <linearGradient id="base" x1="0" y1=".65" x2="1" y2=".5">
-      <stop stop-color="#868c99"/>
-      <stop offset=".48" stop-color="#bcc1cc"/>
-      <stop offset="1" stop-color="#e6eaf1"/>
     </linearGradient>
     <linearGradient id="side" x2=".6" y2="1">
       <stop stop-color="#b7bac3"/>
@@ -27,13 +17,14 @@
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="252" height="252" rx="54" fill="url(#tile)" stroke="#424349" stroke-width="2"/>
-  <!-- Scale y by 1/sqrt(3) for the 30-degree cube edges. -->
-  <g transform="translate(128 128) scale(1 .577350269)">
-    <path id="shell" fill="url(#base)" d="M-90 -90 -12.6 -167.4 -12.6 -119.4 -66 -66 -66 66 0 132 53.4 78.6 77.4 102.6 0 180 -90 90Z"/>
-    <path fill="url(#spine)" d="M-90 -90 -12.6 -167.4 -12.6 -119.4 -66 -66 -66 66 -90 90Z"/>
-    <path id="corner" fill="url(#side)" d="M12.6 -167.4 90 -90 90 64.8 66 40.8 66 -66 12.6 -119.4Z"/>
-    <path fill="url(#top)" d="M12.6 -167.4 90 -90 66 -66 12.6 -119.4Z"/>
-    <path id="pointer" fill="url(#side)" d="M-48 -48 48 -48 0 96 0 0Z"/>
-    <path fill="#fafbfe" d="M-48 -48 48 -48 0 0Z"/>
+  <!-- The 14-unit mark spans 180 px on the padded tile. Cutouts wind opposite the shell. -->
+  <g transform="translate(128 128) scale(12.857142857142858)">
+    <path id="shell" fill="#55544f" d="M-.143594 -8 H.143594 L7 -4.041452 V4.041452 L.143594 8 H-.143594 L-7 4.041452 V-4.041452 Z"/>
+    <path fill="#43413c" d="M0 -8 H.143594 L7 -4.041452 V4.041452 L0 0 Z"/>
+    <path fill="#72716d" d="M-7 4.041452 L0 0 L7 4.041452 L.143594 8 H-.143594 Z"/>
+    <path id="stem" fill="url(#side)" d="M0 -6.928203 V-5.221812 L4.522222 -2.610906 V2.610906 L6 3.464102 V-3.464102 Z"/>
+    <path id="stem-top" fill="url(#top)" d="M0 -6.928203 V-5.221812 L4.522222 -2.610906 L6 -3.464102 Z"/>
+    <path id="pointer" fill="url(#side)" d="M-3.464102 -2 L0 0 V4 L3.464102 -2 Z"/>
+    <path fill="#fafbfe" d="M-3.464102 -2 H3.464102 L0 0 Z"/>
   </g>
 </svg>

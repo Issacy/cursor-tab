@@ -1,3 +1,4 @@
+import type { Connections } from './connections';
 import type { Logging } from './logging';
 import * as vs from 'vscode';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -14,7 +15,7 @@ type TerminalProvider = {
 type Register = (provider: TerminalProvider, ...triggers: string[]) => vs.Disposable;
 
 export function registerTerminal(context: vs.ExtensionContext, secret: string, denied: () => void, log: Logging,
-    sessionSignal: () => AbortSignal) {
+    sessionSignal: () => AbortSignal, connections: Connections) {
     const { commands, workspace, window } = vs;
     const register = (window as typeof window & { registerTerminalCompletionProvider?: Register })
         .registerTerminalCompletionProvider;
@@ -57,7 +58,7 @@ export function registerTerminal(context: vs.ExtensionContext, secret: string, d
                     return [];
                 }
                 if (!credential) throw new TabDenied();
-                const edits = await predict(doc, credential, signal, trace);
+                const edits = await predict(connections, doc, credential, signal, trace);
                 if (signal.aborted || !available(terminal)) {
                     trace?.finish(signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled');
                     return [];

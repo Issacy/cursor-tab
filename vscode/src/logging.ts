@@ -28,6 +28,19 @@ export class Trace {
         write('start');
     }
 
+    connection?: 'new' | 'reused';
+    private firstEditMs?: number;
+    private firstPresentMs?: number;
+    private firstShownMs?: number;
+
+    completedEdit() {
+        this.firstEditMs ??= Math.round(performance.now() - this.started);
+    }
+
+    presented() {
+        this.firstPresentMs ??= Math.round(performance.now() - this.started);
+    }
+
     bytes = 0;
     private responseMs?: number;
     private begins = 0;
@@ -65,6 +78,11 @@ export class Trace {
     }
 
     event(action: 'inline-provided' | 'inline-shown' | 'jump' | 'next-queued' | 'edit-matched') {
+        if (action === 'inline-shown' && this.firstShownMs === undefined) {
+            this.firstShownMs = Math.round(performance.now() - this.started);
+            this.write('event=inline-shown firstShownMs=' + this.firstShownMs);
+            return;
+        }
         this.write(`event=${action}`);
     }
 
@@ -100,7 +118,8 @@ export class Trace {
             ` http=${this.status ?? '-'} frames=${this.frames} text=${this.texts} ranges=${this.ranges}` +
             ` targets=${this.targets} other=${this.other} candidates=${this.candidates} edits=${this.edits}` +
             ` bytes=${this.bytes} headersMs=${this.responseMs ?? '-'} begin=${this.begins} done=${this.ends} stripEol=${this.stripEol}` +
-            this.detail);
+            ' connection=' + (this.connection ?? '-') + ' firstEditMs=' + (this.firstEditMs ?? '-') +
+            ' firstPresentMs=' + (this.firstPresentMs ?? '-') + ' firstShownMs=' + (this.firstShownMs ?? '-') + this.detail);
     }
 }
 

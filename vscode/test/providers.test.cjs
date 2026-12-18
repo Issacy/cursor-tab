@@ -9,11 +9,12 @@ const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 function session(grants, root, messages = {}, initial = {}) {
   const config = {remindProposedApi:false,...initial}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
-  const state = {commands:{},sent:[],config,terminal}
+  const state = {connections:[],commands:{},sent:[],config,terminal}
   const event = () => ({dispose(){}})
   const events = new EventEmitter()
   const vscode = {
-    InlineCompletionItem:class {}, Range:class {},
+    MarkdownString:class {appendText(){} appendCodeblock(){}},
+    InlineCompletionItem:class {constructor(text){this.insertText=text}}, Range:class {constructor(start,end){this.start=start;this.end=end}},
     l10n:{t:(key,...args)=>(messages[key]??key).replace(/\{(\d+)\}/g,(_,n)=>args[n])},
     env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
     RelativePattern:class {constructor(root){this.root=root}}, Uri:{parse:v=>({fsPath:v})},
@@ -27,7 +28,7 @@ function session(grants, root, messages = {}, initial = {}) {
       showWarningMessage:async()=> 'Enable',showInformationMessage(){},showErrorMessage(){},
       createTextEditorDecorationType:event,createStatusBarItem:()=> (state.status={show(){}}),
       onDidChangeActiveTerminal:event,onDidCloseTerminal:event,
-      onDidChangeActiveTextEditor:event,onDidChangeTextEditorSelection:event,
+      onDidChangeActiveTextEditor:event,onDidChangeTextEditorSelection:fn=>{state.select=fn;return event()},
       registerTerminalCompletionProvider(provider){
         state.provider=provider
         return {dispose(){state.provider=undefined}}
@@ -40,7 +41,7 @@ function session(grants, root, messages = {}, initial = {}) {
     }},
     workspace:{
       isTrusted:true, getWorkspaceFolder:()=>({uri:'file:///demo'}),
-      onDidChangeWorkspaceFolders:event,onDidChangeTextDocument:event,
+      onDidChangeWorkspaceFolders:event,onDidChangeTextDocument:fn=>{state.change=fn;return event()},
       onDidChangeConfiguration:fn=>{events.on('config',fn);return {dispose:()=>events.off('config',fn)}},
       getConfiguration:()=>({
         get:(key,fallback)=>config[key]??fallback,
@@ -50,21 +51,22 @@ function session(grants, root, messages = {}, initial = {}) {
     commands:{registerCommand:(id,fn)=>{state.commands[id]=fn},executeCommand:()=>{}}
   }
   const http = {constants:require('node:http2').constants,connect:()=>{
+    if(state.connect)return state.connect()
     const client = new EventEmitter()
-    client.destroy=()=>{}
-    client.request = () => {
-      const stream=new Readable({read(){}})
+    state.connections.push(client)
+    client.destroyed=false
+    client.destroy=()=>{client.destroyed=true}
+    client.request = (_, {signal}) => {
+      const stream=state.stream=new Readable({read(){},signal})
+      state.signal=signal
       stream.end=data=>{
         state.sent.push(JSON.parse(data.subarray(5)).currentFile)
         queueMicrotask(()=>{
           stream.emit('response',{':status':state.httpStatus??200})
           state.beforeFrames?.()
+          if(state.deferred)return
           for(const [flag,obj] of state.frames ?? [[0,{text:'g --all'}],[2,{}]]) {
-            const data=Buffer.from(JSON.stringify(obj))
-            const head=Buffer.alloc(5)
-            head[0]=flag
-            head.writeUInt32BE(data.length,1)
-            stream.push(Buffer.concat([head,data]))
+            pushFrame(stream,obj,flag)
           }
           stream.push(null)
         })
@@ -477,4 +479,194 @@ test('logging belongs to one activation, even with a legacy setting, and show ev
   await s.command('toggleLog')
   s.inline.handleDidShowCompletionItem(item)
   assert.match(s.output.at(-1),/logging enabled/)
+})
+
+function pushFrame(stream,obj,flag=0) {
+  const data=Buffer.from(JSON.stringify(obj)),head=Buffer.alloc(5)
+  head[0]=flag
+  head.writeUInt32BE(data.length,1)
+  stream.push(Buffer.concat([head,data]))
+}
+
+const ranged=(start,end,text)=>({rangeToReplace:{startLineNumber:start,endLineNumberInclusive:end},text,doneEdit:true})
+const tick=()=>new Promise(resolve=>setImmediate(resolve))
+
+async function streamingEditor() {
+  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+  const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
+  let source=doc.getText(),offset=source.length
+  doc.getText=()=>source
+  doc.offsetAt=()=>offset
+  s.inlineItems=()=>s.inline.provideInlineCompletionItems(doc,editor.selection.active)
+  s.insert=text=>{
+    const start=offset
+    source+=text
+    doc.version++
+    offset+=text.length
+    s.change({document:doc,contentChanges:[{rangeOffset:start,rangeLength:0,text}]})
+    s.select({textEditor:editor})
+  }
+  s.move=()=>{offset--;s.select({textEditor:editor})}
+  s.deferred=true
+  await s.command('toggleLog')
+  s.requestDone=s.command('suggest')
+  await tick()
+  return s
+}
+
+test('complete edits stream before end, accepting early preserves the next prediction exactly once',async()=>{
+  const s=await streamingEditor()
+  const {stream,signal}=s
+  pushFrame(stream,{beginEdit:true,rangeToReplace:{startLineNumber:2,endLineNumberInclusive:2},text:'le'})
+  await tick()
+  assert.equal(s.inlineItems().length,0)
+  pushFrame(stream,{text:'t',doneEdit:true})
+  await tick()
+  const [first]=s.inlineItems()
+  assert.equal(first.insertText,'let')
+  s.inline.handleDidShowCompletionItem(first)
+  s.insert('let')
+  await wait(5)
+  assert.equal(signal.aborted,false)
+  assert.equal(s.inlineItems().length,0)
+  pushFrame(stream,ranged(3,2,'next'))
+  await tick()
+  assert.equal(s.inlineItems()[0].insertText,'\nnext')
+  assert.equal(s.sent.length,1)
+  assert.equal(s.output.some(x=>x.includes('result=')),false)
+  pushFrame(stream,{},2)
+  stream.push(null)
+  await s.requestDone
+  assert.match(s.output.at(-1),/result=inline .*edits=2 .*connection=new firstEditMs=\d+ firstPresentMs=\d+ firstShownMs=\d+/)
+  assert.equal(s.output.filter(x=>x.includes('next-queued')).length,1)
+  assert.equal(s.inlineItems()[0].insertText,'\nnext')
+  await s.command('dismiss')
+})
+
+test('moved caret, typing and dismissal block late streamed previews',async()=>{
+  for(const action of ['move','type','dismiss']){
+    const s=await streamingEditor()
+    pushFrame(s.stream,ranged(2,2,'first'))
+    await tick()
+    assert.equal(s.inlineItems().length,1)
+    if(action==='move')s.move()
+    if(action==='type')s.insert('other')
+    if(action==='dismiss')await s.command('dismiss')
+    assert.ok(s.signal.aborted)
+    await s.requestDone
+    assert.equal(s.inlineItems().length,0)
+    assert.match(s.output.at(-1),/result=cancelled/)
+    await s.command('dismiss')
+  }
+})
+
+test('a truncated stream retracts pending previews, deletion waits for complete response',async()=>{
+  const s=await streamingEditor()
+  pushFrame(s.stream,ranged(2,2,'first'))
+  await tick()
+  assert.equal(s.inlineItems().length,1)
+  s.stream.push(null)
+  await s.requestDone
+  assert.equal(s.inlineItems().length,0)
+  assert.match(s.output.at(-1),/issue=missing-end/)
+  const t=await streamingEditor()
+  pushFrame(t.stream,ranged(1,1,''))
+  await tick()
+  assert.equal(t.inlineItems().length,0)
+  assert.equal(t.output.some(line=>line.includes('result=')),false)
+  await t.command('dismiss')
+  await t.requestDone
+})
+
+test('session reuse survives stream abort, retires on GOAWAY and closes at sign out',async()=>{
+  const s=await streamingEditor()
+  const [first]=s.connections
+  await s.command('dismiss')
+  await s.requestDone
+  assert.equal(first.destroyed,false)
+  s.deferred=false
+  await s.command('suggest')
+  assert.match(s.output.at(-1),/connection=reused/)
+  assert.equal(s.connections.length,1)
+  first.emit('goaway')
+  await s.command('suggest')
+  assert.equal(first.destroyed,true)
+  assert.equal(s.connections.length,2)
+  assert.match(s.output.at(-1),/connection=new/)
+  s.connections[1].emit('error',Error('test-only'))
+  await s.command('suggest')
+  assert.equal(s.connections.length,3)
+  await s.command('signOut')
+  assert.equal(s.connections[2].destroyed,true)
+})
+
+test('real loopback HTTP/2 multiplexes editor and terminal, cancelling only the editor stream',async t=>{
+  const http=require('node:http2')
+  const server=http.createServer()
+  const clients=new Set()
+  let connections=0, streams=0, resumeTerminal
+  const gate=new Promise(resolve=>{resumeTerminal=resolve})
+  server.on('session',()=>connections++)
+  server.on('stream',stream=>{
+    streams++
+    stream.on('error',()=>{})
+    const chunks=[]
+    stream.on('data',part=>chunks.push(part))
+    stream.on('end',async()=>{
+      const request=JSON.parse(Buffer.concat(chunks).subarray(5))
+      stream.respond({':status':200})
+      const send=(obj,flag)=>pushFrame({push:data=>stream.write(data)},obj,flag)
+      if(request.currentFile.contents.includes('secret_source')){
+        send(ranged(2,2,'first'))
+        return
+      }
+      await gate
+      send({text:'g --all'})
+      send({},2)
+      stream.end()
+    })
+  })
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
+  t.after(()=>{for(const c of clients)c.destroy(); server.close()})
+  const s=session(['terminalCompletionProvider'],undefined,{}, {'editor.enabled':true,'terminal.enabled':true})
+  shellEditor(s)
+  s.connect=()=>{
+    const client=http.connect('http://127.0.0.1:'+server.address().port)
+    clients.add(client)
+    return client
+  }
+  await s.command('toggleLog')
+  const editor=s.command('suggest')
+  const terminal=s.request('git lo')
+  for(let i=0;i<200 && streams<2;i++)await wait(10)
+  assert.equal(streams,2)
+  await s.command('dismiss')
+  await editor
+  resumeTerminal()
+  assert.equal((await terminal).length,1)
+  assert.equal((await s.request('git lo')).length,1)
+  assert.equal(connections,1)
+  assert.equal(streams,3)
+  assert.match(s.output.join(' '),/result=cancelled .*cause=dismissed/)
+  assert.match(s.output.at(-1),/connection=reused/)
+  await s.command('signOut')
+})
+
+test('a known conflict retracts a pending replacement before the stream ends',async()=>{
+  const s=await streamingEditor()
+  const editor=s.vscode.window.activeTextEditor
+  editor.document.positionAt=offset=>({line:0,character:offset})
+  let visible=false
+  editor.setDecorations=(_,decorations)=>{visible=decorations.length>0}
+  pushFrame(s.stream,ranged(1,1,'REPLACE'))
+  await tick()
+  assert.ok(visible)
+  pushFrame(s.stream,ranged(1,1,'CONFLICT'))
+  await tick()
+  assert.equal(visible,false)
+  assert.equal(s.signal.aborted,false)
+  pushFrame(s.stream,{},2)
+  s.stream.push(null)
+  await s.requestDone
+  assert.match(s.output.at(-1),/issue=overlap fallback=none/)
 })

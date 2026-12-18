@@ -1,5 +1,6 @@
 import type { DecodeIssue, Trace } from './logging';
-import { connect, constants } from 'node:http2';
+import type { Connections } from './connections';
+import { constants } from 'node:http2';
 import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
 
 type Candidate = { text: string; first?: number; last?: number; missingText?: boolean };
@@ -31,38 +32,70 @@ function safePrefix(source: string, offset: number, edits: Edit[]) {
     return edits.length > 0;
 }
 
+type Preview = { append(edit: Edit): void; retract(): void };
 type PlanOptions = { editor?: boolean; trace?: Trace };
 
-export function planEdits(source: string, candidates: Candidate[], offset: number,
-    { editor, trace }: PlanOptions = {}): Edit[] {
+function planner(source: string, offset: number, { editor, trace }: PlanOptions, preview?: Preview) {
     const plan = new Predictions(source);
-    trace?.rangesForPlan(plan.lineCount, candidates);
-    for (const [index, item] of candidates.entries()) {
-        const { first, last } = item;
-        if (first === undefined && last === undefined && candidates.length === 1) {
+    let index = 0, delivered = 0;
+    let issue: string | undefined;
+    let hold = false;
+
+    function canKeep(reason: string, edits: Edit[]) {
+        return !!editor && ['overlap', 'out-of-bounds', 'missing-text'].includes(reason) &&
+            safePrefix(source, offset, edits);
+    }
+
+    // Only advance on complete ranges. The source coordinates never change after acceptance.
+    function advance(items: Candidate[], final = false) {
+        if (issue) return;
+        for (; index < items.length; index++) {
+            const { first, last, text, missingText } = items[index];
+            if (first === undefined || last === undefined || !Number.isSafeInteger(first) ||
+                !Number.isSafeInteger(last) || Math.abs(first) > 0x7fffffff || Math.abs(last) > 0x7fffffff) {
+                issue = 'invalid-range';
+                break;
+            }
+            issue = missingText ? 'missing-text' : plan.tryReplace(first, last, text) ?? undefined;
+            if (issue) break;
+            if (final || hold || !preview) continue;
+            const edits = plan.edits();
+            if (edits.length === delivered) continue;
+            const edit = edits[delivered];
+            // Hold deletions and all edits that depend on them until the stream is validated.
+            if (!edit.text.trim()) { hold = true; continue; }
+            preview.append({ start: edit.start, end: edit.end, text: edit.text });
+            delivered++;
+        }
+        // Invalidate an unsafe preview immediately, even if the server delays the trailer.
+        if (!final && issue && delivered && !canKeep(issue, plan.edits())) preview?.retract();
+    }
+
+    function finish(items: Candidate[]): Edit[] {
+        trace?.rangesForPlan(plan.lineCount, items);
+        if (items.length === 1 && items[0].first === undefined && items[0].last === undefined) {
             const eol = source.includes('\r\n') ? '\r\n' : '\n';
-            return item.text ? [{ start: offset, end: offset, text: item.text.replace(/\r?\n/g, eol) }] : [];
+            const text = items[0].text.replace(/\r?\n/g, eol);
+            return text ? [{ start: offset, end: offset, text }] : [];
         }
-        // Bound both values before crossing the Kotlin Int boundary.
-        if (first === undefined || last === undefined || !Number.isSafeInteger(first) ||
-            !Number.isSafeInteger(last) || Math.abs(first) > 0x7fffffff || Math.abs(last) > 0x7fffffff) {
-            trace?.rejected(index, 'invalid-range', false);
-            throw new InvalidResponse('plan');
-        }
-        const issue = item.missingText ? 'missing-text' : plan.tryReplace(first, last, item.text);
+        advance(items, true);
+        const edits = plan.edits().map(({ start, end, text }) => ({ start, end, text }));
         if (issue) {
-            // Discard the failed candidate and its entire suffix. Never guess a replacement.
-            const keep = !!editor && ['overlap', 'out-of-bounds', 'missing-text'].includes(issue) &&
-                safePrefix(source, offset, plan.edits());
+            const keep = canKeep(issue, edits);
             trace?.rejected(index, issue, keep);
             if (!keep) throw new InvalidResponse('plan');
-            break;
         }
+        return edits;
     }
-    return plan.edits().map(({ start, end, text }) => ({ start, end, text }));
+    return { advance, finish };
 }
 
-export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace, editor = false): Promise<Candidate[]> {
+export function planEdits(source: string, candidates: Candidate[], offset: number, options: PlanOptions = {}): Edit[] {
+    return planner(source, offset, options).finish(candidates);
+}
+
+export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace, editor = false,
+    onDone?: (items: Candidate[]) => void): Promise<Candidate[]> {
     const edits: Candidate[] = [];
     let current: Candidate | undefined;
     const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -82,6 +115,8 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
             if (removeEol) current.text = current.text.replace(/^\r?\n/, '');
             if (edits.length >= 64) reject('candidate-limit');
             edits.push(current);
+            if (hasText) trace?.completedEdit();
+            if (done) onDone?.(edits);
         }
         current = undefined;
         hasText = inEdit = removeEol = false;
@@ -150,7 +185,8 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     return edits;
 }
 
-export async function predict(doc: Snapshot, token: string, signal: AbortSignal, trace?: Trace, editor = false): Promise<Edit[]> {
+export async function predict(connections: Connections, doc: Snapshot, token: string, signal: AbortSignal,
+    trace?: Trace, preview?: Preview): Promise<Edit[]> {
     signal.throwIfAborted();
     trace?.snapshot(doc.line, doc.column, doc.text);
     const data = Buffer.from(JSON.stringify({
@@ -163,12 +199,12 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal,
     const head = Buffer.alloc(5);
     head.writeUInt32BE(data.length, 1);
     if (trace) trace.stage = 'request';
-    const client = connect('https://api2.cursor.sh');
-    const stop = () => client.destroy();
-    client.on('error', stop);
-    signal.addEventListener('abort', stop, { once: true });
+    const editor = !!preview;
+    const plan = planner(doc.text, doc.offset, { editor, trace }, preview);
+    const lease = connections.acquire(token);
+    if (trace) trace.connection = lease.reused ? 'reused' : 'new';
     try {
-        const stream = client.request({
+        const stream = lease.client.request({
             ':method': 'POST', ':path': '/aiserver.v1.AiService/StreamCpp',
             'content-type': 'application/connect+json', 'connect-protocol-version': '1',
             'authorization': 'Bearer ' + token
@@ -180,14 +216,17 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal,
         });
         stream.end(Buffer.concat([head, data]));
         if (trace) trace.stage = 'stream';
-        const edits = await decode(stream, trace, editor);
+        const edits = await decode(stream, trace, editor, items => {
+            signal.throwIfAborted();
+            if (editor) plan.advance(items);
+        });
         signal.throwIfAborted();
         if (trace) {
             trace.stage = 'plan';
             trace.candidates = edits.length;
             trace.emptyText = edits.every(item => !item.text);
         }
-        const result = planEdits(doc.text, edits, doc.offset, { editor, trace });
+        const result = plan.finish(edits);
         trace?.planned(result);
         if (trace) {
             trace.edits = result.length;
@@ -195,7 +234,6 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal,
         }
         return result;
     } finally {
-        signal.removeEventListener('abort', stop);
-        client.destroy();
+        lease.release();
     }
 }

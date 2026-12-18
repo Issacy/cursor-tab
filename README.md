@@ -8,7 +8,7 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Try it
 
-1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.0.vsix` from a local build.
+1. Use **Extensions: Install from VSIX...** and select `vscode/cursor-tab-0.2.1.vsix` from a local build.
 2. Open a code file in a trusted local folder. Run **Cursor Tab: Sign In via Browser** and approve the login. You can cancel it in VS Code.
 3. Click **Cursor Tab: Off** in the status bar or run **Cursor Tab: Toggle Suggestions for This Session**. Review the data notice before enabling it. Only one folder is enabled in the current window. Restarting the extension resets that choice.
 4. Type and pause for 350 ms or run **Cursor Tab: Request Suggestion**. For easier testing, turn on VS Code inline suggestions and pause other completion providers.
@@ -22,7 +22,7 @@ Unofficial Cursor Tab integration for multiple IDEs.
 
 ## Optional VS Code APIs
 
-On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** later. With your consent the extension backs up the local VS Code installation's `product.json` in extension storage and adds its own entry for `inlineCompletionsAdditions` and `terminalCompletionProvider`. Completely quit all VS Code windows and restart. An update may reset the grants. **Don't Ask Again** turns off `cursorTab.remindProposedApi`. On a read-only installation try launching with `code --enable-proposed-api=issacy.cursor-tab` after quitting. API availability varies by VS Code build.
+On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** later. With your consent the extension backs up the local VS Code installation's `product.json` in extension storage and adds its own entry for `inlineCompletionsAdditions` and `terminalCompletionProvider`. In the second dialog, choose **Quit VS Code** to close all windows, then launch VS Code again. Choose **Later** to keep working until your next full restart. An update may reset the grants. **Don't Ask Again** turns off `cursorTab.remindProposedApi`. On a read-only installation try launching with `code --enable-proposed-api=issacy.cursor-tab` after quitting. API availability varies by VS Code build.
 
 - **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions in the folder enabled in this session. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
 - **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted local window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.

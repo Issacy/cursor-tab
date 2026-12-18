@@ -8,7 +8,7 @@
 
 ## 使用方法
 
-1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.2.0.vsix`。
+1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.2.1.vsix`。
 2. 在受信任的本地文件夹中打开代码文件，运行 **Cursor Tab: Sign In via Browser**，在浏览器中批准登录。等待期间可以在 VS Code 取消。
 3. 点击状态栏的 **Cursor Tab: Off**，或运行 **Cursor Tab: Toggle Suggestions for This Session**。阅读数据提示并确认后生效。当前窗口一次只启用一个文件夹，插件重启后默认关闭。
 4. 输入后停顿 350 毫秒，或执行 **Cursor Tab: Request Suggestion**。测试时建议打开 VS Code 行内建议，并暂停其他补全插件。
@@ -22,7 +22,7 @@
 
 ## 可选的 VS Code API
 
-首次启动时选择 **Enable**，也可以稍后运行 **Cursor Tab: Enable Proposed API**。确认后，插件会把安装目录中的 `product.json` 备份到扩展存储目录，为自身添加 `inlineCompletionsAdditions` 和 `terminalCompletionProvider` 两项授权。请完全退出所有 VS Code 窗口再启动。更新 VS Code 后可能需要重新授权。选 **Don't Ask Again** 可以关闭 `cursorTab.remindProposedApi`。如果安装目录只读，可完全退出后尝试通过 `code --enable-proposed-api=issacy.cursor-tab` 启动。不同版本的 VS Code 对实验性 API 的支持可能有差异。
+首次启动时选择 **Enable**，也可以稍后运行 **Cursor Tab: Enable Proposed API**。确认后，插件会把安装目录中的 `product.json` 备份到扩展存储目录，为自身添加 `inlineCompletionsAdditions` 和 `terminalCompletionProvider` 两项授权。第二个弹窗中选择 **Quit VS Code** 会关闭全部窗口，之后请手动重新启动 VS Code。选择 **Later** 可以继续工作，等下次完全退出再启动时生效。更新 VS Code 后可能需要重新授权。选 **Don't Ask Again** 可以关闭 `cursorTab.remindProposedApi`。如果安装目录只读，可完全退出后尝试通过 `code --enable-proposed-api=issacy.cursor-tab` 启动。不同版本的 VS Code 对实验性 API 的支持可能有差异。
 
 - **排除 Copilot**。获得行内补全 API 权限后，`cursorTab.excludeCopilot` 默认开启。当前会话启用编辑器补全的文件夹内会排除 Copilot 的行内补全和下一处编辑。关闭编辑器补全后解除排除，保留原有 Copilot 设置。
 - **终端补全**。默认关闭。登录后在受信任的本地窗口执行 **Cursor Tab: Toggle Terminal Suggestions**。它会切换用户设置 `cursorTab.terminal.enabled`，重启后保留，独立于编辑器开关。确保已开启 VS Code 的 Shell 集成和 `terminal.integrated.suggest.enabled`。新建集成 PowerShell 或 Bash 终端，输入 `git lo` 后按 Ctrl+Space，在原生建议列表里找 **Cursor Tab**，按 Tab 插入。执行前请检查整条命令。建议保持 `terminal.integrated.suggest.runOnEnter` 为 `never`，避免回车接受时直接执行。

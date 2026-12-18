@@ -6,6 +6,30 @@ export function hasApi(context: vs.ExtensionContext, name: typeof proposals[numb
     return Array.isArray(enabled) && enabled.includes(name);
 }
 
+async function promptForRestart(backup?: string) {
+    const quit = { title: 'Quit VS Code' };
+    const later = { title: 'Later', isCloseAffordance: true };
+    const choice = await vs.window.showInformationMessage(
+        'Cursor Tab: Completely quit all VS Code windows to activate the proposed APIs.',
+        {
+            modal: true,
+            detail: 'The configuration is saved. Choose Quit VS Code to close all windows, then start VS Code again. ' +
+                'Reload Window is not enough.' + (backup ? '\n\nBackup: ' + backup : '')
+        }, quit, later
+    );
+    if (choice !== quit) return;
+    const command = 'workbench.action.quit';
+    try {
+        if ((await vs.commands.getCommands(true)).includes(command)) {
+            await vs.commands.executeCommand(command);
+            return;
+        }
+    } catch {
+        // Some VS Code builds do not expose the internal quit command.
+    }
+    await vs.window.showInformationMessage('Cursor Tab: Please quit all VS Code windows manually and start VS Code again.');
+}
+
 export function registerProposals(context: vs.ExtensionContext) {
     const missing = proposals.filter(name => !hasApi(context, name));
     const settings = () => vs.workspace.getConfiguration('cursorTab');
@@ -19,9 +43,8 @@ export function registerProposals(context: vs.ExtensionContext) {
         prompting = true;
         try {
             const plan = await inspectProduct(vs.env.appRoot);
-            const restart = 'Cursor Tab: Completely quit all VS Code windows and start VS Code again. Reload Window is not enough.';
             if (plan.configured) {
-                void vs.window.showInformationMessage(restart);
+                await promptForRestart();
                 return;
             }
             const result = await vs.window.showWarningMessage('Enable proposed APIs for Cursor Tab?', {
@@ -34,7 +57,7 @@ export function registerProposals(context: vs.ExtensionContext) {
                 await settings().update('remindProposedApi', false, vs.ConfigurationTarget.Global);
             } else if (result === 'Enable') {
                 const backup = await grant(plan, context.globalStorageUri.fsPath);
-                void vs.window.showInformationMessage(restart + ' Backup: ' + backup);
+                await promptForRestart(backup);
             }
         } catch {
             void vs.window.showWarningMessage('Cursor Tab: Could not verify or update this installation. ' +

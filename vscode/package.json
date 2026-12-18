@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "Cursor Tab for VS Code (Unofficial)",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "Issacy",
   "description": "Unofficial Cursor Tab integration for VS Code. Experimental inline completions and next edit suggestions.",
   "license": "MIT",

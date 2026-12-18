@@ -6,14 +6,14 @@ const {Readable} = require('node:stream')
 const {setTimeout: wait} = require('node:timers/promises')
 const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 
-function session(grants) {
+function session(grants, root) {
   const config = {remindProposedApi:false}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
   const state = {commands:{},sent:[],config,terminal}
   const event = () => ({dispose(){}})
   const events = new EventEmitter()
   const vscode = {
-    env:{}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
+    env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
     RelativePattern:class {constructor(root){this.root=root}}, Uri:{parse:v=>v},
     window:{
       activeTerminal:terminal,activeTextEditor:{document:{uri:{scheme:'file'}}},
@@ -67,7 +67,8 @@ function session(grants) {
   const mod={exports:{}}
   const load=name=>name==='vscode'?vscode:name==='node:http2'?http:require(name)
   new Function('module','exports','require',body)(mod,mod.exports,load)
-  mod.exports.activate({subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
+  state.vscode=vscode
+  mod.exports.activate({globalStorageUri:{fsPath:root},subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
     secrets:{get:async()=> 'fake',delete:async()=>{}}})
   state.command = key=>state.commands['cursorTab.'+key]()
   state.request = line=>state.provider.provideTerminalCompletions(terminal,
@@ -108,4 +109,49 @@ test('native terminal is independent and cancels on replacement and toggle off',
   assert.deepEqual(await pending,[])
   assert.equal(s.provider,undefined)
   assert.deepEqual(s.sent,[{relativeWorkspacePath:'terminal.ps1',contents:'git lo',cursorPosition:{line:0,column:6},languageId:'powershell'}])
+})
+
+test('restart dialog appears after verified grants and quits only with explicit consent', async t => {
+  const fs = require('node:fs/promises')
+  const {join} = require('node:path')
+  const root = await fs.mkdtemp(join(__dirname,'../build/dialog-'))
+  t.after(() => fs.rm(root,{recursive:true,force:true}))
+  const file = join(root,'product.json')
+  await fs.writeFile(file,JSON.stringify({nameShort:'Code',applicationName:'code'}))
+  const s=session([],root)
+  const {window,commands}=s.vscode
+  const dialogs=[],executed=[]
+  let choice='Later'
+  window.showInformationMessage=async (title,options,...buttons)=>{
+    dialogs.push({title,options,buttons})
+    return buttons.find(b=>b.title===choice)
+  }
+  commands.getCommands=async()=>['workbench.action.quit']
+  commands.executeCommand=async id=>executed.push(id)
+  await s.command('enableProposedApi')
+  assert.equal(dialogs[0].options?.modal,true)
+  assert.match(dialogs[0].options.detail,/Backup/)
+  assert.deepEqual(dialogs[0].buttons.map(b=>b.title),['Quit VS Code','Later'])
+  assert.equal(dialogs[0].buttons[1].isCloseAffordance,true)
+  const after=await fs.readFile(file,'utf8')
+  choice=undefined
+  await s.command('enableProposedApi')
+  assert.equal(dialogs[1].options.modal,true)
+  assert.deepEqual(executed,[])
+  choice='Quit VS Code'
+  await s.command('enableProposedApi')
+  assert.deepEqual(executed,['workbench.action.quit'])
+  assert.equal(await fs.readFile(file,'utf8'),after)
+  commands.getCommands=async()=>[]
+  await s.command('enableProposedApi')
+  assert.match(dialogs.at(-1).title,/manually/)
+  commands.getCommands=async()=>['workbench.action.quit']
+  commands.executeCommand=async()=>{throw Error('quit unavailable')}
+  await s.command('enableProposedApi')
+  assert.match(dialogs.at(-1).title,/manually/)
+  const ready=session(['inlineCompletionsAdditions','terminalCompletionProvider'],root)
+  ready.vscode.window.showInformationMessage=window.showInformationMessage
+  await ready.command('enableProposedApi')
+  assert.equal(dialogs.at(-1).options,undefined)
+  assert.match(dialogs.at(-1).title,/enabled/)
 })

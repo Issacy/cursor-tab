@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -145,12 +145,18 @@
       {
         "key": "tab",
         "command": "cursorTab.accept",
+        "when": "cursorTab.pending && cursorTab.canTab && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus"
+      },
+      {
+        "key": "ctrl+alt+]",
+        "mac": "cmd+alt+]",
+        "command": "cursorTab.accept",
         "when": "cursorTab.pending && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus"
       },
       {
         "key": "escape",
         "command": "cursorTab.dismiss",
-        "when": "editorTextFocus && (cursorTab.pending || (cursorTab.streaming && !suggestWidgetVisible && !inSnippetMode))"
+        "when": "cursorTab.active && editorTextFocus && !suggestWidgetVisible && !inSnippetMode && !parameterHintsVisible && !renameInputVisible && !findWidgetVisible && (!inlineSuggestionVisible || cursorTab.inline)"
       }
     ]
   },

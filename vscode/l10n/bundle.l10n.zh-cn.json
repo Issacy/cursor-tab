@@ -1,6 +1,4 @@
 {
-  "Tab → line {0}": "按 Tab 跳转到第 {0} 行",
-  "Cursor Tab replacement": "Cursor Tab 建议的修改",
   "The configuration is saved. Choose Quit VS Code to close all windows, then start VS Code again. Reload Window is not enough.": "配置已保存。选择「退出 VS Code」关闭所有窗口，然后手动重新启动 VS Code。仅重新加载窗口无法使配置生效。",
   "Backup: {0}": "备份文件位于 {0}",
   "Enable Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}": "授权后可以排除 Copilot 补全，也可以单独开启终端补全。终端补全默认关闭。跳过授权仍可使用编辑器补全。\n\n选择「启用」后，插件会备份 {0}，只修改其中的 Cursor Tab 授权项。完全退出并重新启动 VS Code 后生效。\n\n待授权的 API 为 {1}",
@@ -21,9 +19,7 @@
   "Cursor Tab: Session expired or Tab access denied. Suggestions paused. Sign in again or check account access.": "Cursor Tab 登录已过期或没有 Tab 访问权限。已暂停补全，请重新登录或检查账号权限。",
   "Cursor Tab: Approve login in your browser": "请在浏览器中确认登录 Cursor Tab",
   "Cursor Tab: Browser sign-in failed or timed out.": "Cursor Tab 浏览器登录失败或超时。",
-  "Delete highlighted text": "删除高亮文本",
   "Delete": "删除",
-  "Tab to apply": "按 Tab 应用修改",
   "Cursor Tab: Enable suggestions and select a supported local code file.": "请开启 Cursor Tab 编辑器补全，并打开支持的本地代码文件。",
   "Cursor Tab: No edit suggested.": "Cursor Tab 暂无修改建议。",
   "Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.": "Cursor Tab 无法排除 Copilot 补全，已切换到标准行内补全。",
@@ -60,5 +56,10 @@
   "Cursor Tab: Invalid response format.": "Cursor Tab 返回的响应格式有误。",
   "Cursor Tab: Request failed. Check the connection.": "Cursor Tab 请求失败，请检查网络连接。",
   "Cursor Tab diagnostic logging enabled for this window until reload.": "已为当前窗口开启 Cursor Tab 调试日志，重载后自动关闭。",
-  "Log timing and outcomes in this window until reload. File and command contents are excluded.": "仅在当前窗口记录耗时和结果，重载后自动关闭。不记录文件和命令内容。"
+  "Log timing and outcomes in this window until reload. File and command contents are excluded.": "仅在当前窗口记录耗时和结果，重载后自动关闭。不记录文件和命令内容。",
+  "Insert": "插入",
+  "Replace": "替换",
+  "Apply": "应用",
+  "Column {0}": "第 {0} 列",
+  "Line {0}": "第 {0} 行"
 }

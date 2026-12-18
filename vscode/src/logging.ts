@@ -77,7 +77,7 @@ export class Trace {
         this.write('offsets=' + edits.map(e => `${e.start}..${e.end}(${e.text.length})`).join(','));
     }
 
-    event(action: 'inline-provided' | 'inline-shown' | 'jump' | 'next-queued' | 'edit-matched') {
+    event(action: 'inline-provided' | 'inline-shown' | 'jump' | 'next-queued' | 'edit-matched' | 'prefix-matched') {
         if (action === 'inline-shown' && this.firstShownMs === undefined) {
             this.firstShownMs = Math.round(performance.now() - this.started);
             this.write('event=inline-shown firstShownMs=' + this.firstShownMs);

@@ -1,3 +1,4 @@
+import { createPreview } from './preview';
 import { Connections } from './connections';
 import { registerLogging, type Trace } from './logging';
 import * as vs from 'vscode';
@@ -9,7 +10,16 @@ import { Edit, HttpFailure, InvalidResponse, predict, TabDenied } from './transp
 
 const secret = 'cursorTab.accessToken';
 const maxChars = 100_000;
+type Debounce = {
+    editor: vs.TextEditor;
+    version: number;
+    start: number;
+    end: number;
+    anchor?: number;
+};
 type Batch = {
+    replacedStart?: number;
+    settling?: { from: number; resume: () => void };
     controller: AbortController;
     editor: vs.TextEditor;
     version: number;
@@ -17,11 +27,14 @@ type Batch = {
     queue: Edit[];
     trace?: Trace;
     accepted: number;
-    advancing: boolean;
     done: boolean;
     first?: 'inline' | 'next-edit';
 };
 type Pending = {
+    prefix?: string;
+    armed?: boolean;
+    hover?: boolean;
+    applying?: boolean;
     editor: vs.TextEditor;
     version: number;
     queue: Edit[];
@@ -33,16 +46,14 @@ export function activate(context: vs.ExtensionContext) {
     const { window, workspace, commands } = vs;
     const status = window.createStatusBarItem(vs.StatusBarAlignment.Right, 15);
     status.name = 'Cursor Tab';
-    const decoration = window.createTextEditorDecorationType({
-        backgroundColor: new vs.ThemeColor('diffEditor.removedTextBackground'),
-        after: { color: new vs.ThemeColor('editorGhostText.foreground'), margin: '0 0 0 1em' }
-    });
+    const preview = createPreview(context);
     const log = registerLogging(context);
     const config = () => workspace.getConfiguration('cursorTab');
     let session = new AbortController();
     const editorEnabled = () => !session.signal.aborted && config().get<boolean>('editor.enabled', false) === true;
     const setEnabled = (value: boolean) => config().update('editor.enabled', value, vs.ConfigurationTarget.Global);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let debounce: Debounce | undefined;
     let active: Batch | undefined;
     let signingIn: AbortController | undefined;
     let pending: Pending | undefined;
@@ -70,23 +81,46 @@ export function activate(context: vs.ExtensionContext) {
         status.show();
     }
 
+    const keys = new Map<string, boolean>();
+    function setContext(key: 'active' | 'pending' | 'inline' | 'canTab', value: boolean) {
+        if (keys.get(key) === value) return;
+        keys.set(key, value);
+        void commands.executeCommand('setContext', 'cursorTab.' + key, value);
+    }
+    let hiding: Thenable<unknown> | undefined;
+    function triggerInline(p: Pending) {
+        const trigger = () => {
+            if (pending === p && p.version === p.editor.document.version) {
+                void commands.executeCommand('editor.action.inlineSuggest.trigger');
+            }
+        };
+        if (hiding) void hiding.then(trigger, trigger);
+        else trigger();
+    }
+
     function clear(hideInline = false, cause = 'reset') {
         clearTimeout(timer);
+        debounce = undefined;
         active?.controller.abort(cause);
         active = undefined;
-        void commands.executeCommand('setContext', 'cursorTab.streaming', false);
+        setContext('active', false);
         clearPreview(hideInline);
     }
 
     function clearPreview(hideInline: boolean) {
         if (pending) {
             if (hideInline && pending.inline && pending.editor === window.activeTextEditor) {
-                void commands.executeCommand('editor.action.inlineSuggest.hide');
+                const hide = hiding = commands.executeCommand('editor.action.inlineSuggest.hide');
+                const release = () => { if (hiding === hide) hiding = undefined; };
+                void hide?.then(release, release);
             }
-            pending.editor.setDecorations(decoration, []);
+            if (pending.hover) void commands.executeCommand('editor.action.hideHover');
+            if (!pending.inline) preview.clear(pending.editor);
             pending = undefined;
         }
-        void commands.executeCommand('setContext', 'cursorTab.pending', false);
+        setContext('pending', false);
+        setContext('inline', false);
+        setContext('canTab', false);
         refreshInline();
         update();
     }
@@ -162,10 +196,10 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     function showNext(batch: Batch) {
-        if (active !== batch || pending || batch.advancing) return;
+        if (active !== batch || pending || batch.settling) return;
         const { editor, queue, trace } = batch;
         if (editor !== window.activeTextEditor || editor.document.version !== batch.version ||
-            editor.document.offsetAt(editor.selection.active) !== batch.anchor || !eligible(editor)) {
+            !atAnchor(batch) || !eligible(editor)) {
             return clear(true, 'editor-changed');
         }
         if (queue.length) {
@@ -176,7 +210,7 @@ export function activate(context: vs.ExtensionContext) {
         } else if (batch.done) {
             active = undefined;
             update();
-            if (batch.accepted) timer = setTimeout(() => void request(editor), 350);
+            setContext('active', false);
         }
     }
 
@@ -188,28 +222,31 @@ export function activate(context: vs.ExtensionContext) {
         pending = { editor, version: doc.version, queue, inline, trace };
         trace?.presented();
         if (inline) {
-            void commands.executeCommand('editor.action.inlineSuggest.trigger');
+            setContext('inline', true);
+            triggerInline(pending);
             return;
         }
-        const range = new vs.Range(doc.positionAt(edit.start), doc.positionAt(edit.end));
-        const atTarget = editor.selection.active.isEqual(range.start);
-        const summary = edit.text.replace(/\r?\n/g, ' ↵ ');
-        const hover = new vs.MarkdownString();
-        hover.appendText(vs.l10n.t('Cursor Tab replacement') + '\n');
-        if (edit.text) hover.appendCodeblock(edit.text, doc.languageId);
-        else hover.appendText(vs.l10n.t('Delete highlighted text'));
-        editor.setDecorations(decoration, [{
-            range, hoverMessage: hover,
-            renderOptions: { after: { contentText: edit.text ? '→ ' + summary.slice(0, 110) +
-                (summary.length > 110 ? '…' : '') : vs.l10n.t('Delete') } }
-        }]);
-        void commands.executeCommand('setContext', 'cursorTab.pending', true);
-        update(atTarget ? vs.l10n.t('Tab to apply') : vs.l10n.t('Tab → line {0}', range.start.line + 1));
+        renderNext(pending);
+    }
+
+    function renderNext(p: Pending) {
+        const { editor } = p;
+        const doc = editor.document;
+        const edit = p.queue[0];
+        const pos = editor.selection.active;
+        const prefix = doc.getText().slice(0, doc.offsetAt(pos));
+        const canTab = p.armed || !!prefix.slice(prefix.lastIndexOf('\n') + 1).trim();
+        setContext('canTab', !!canTab);
+        setContext('pending', true);
+        if (preview.show(editor, edit, !!canTab) && p.armed && !p.hover) {
+            p.hover = true;
+            void commands.executeCommand('editor.action.showHover', { focus: 'noAutoFocus' });
+        }
     }
 
     async function accept() {
         const p = pending;
-        if (!p || p.inline) return;
+        if (!p || p.inline || p.applying) return;
         const { editor, queue } = p;
         const doc = editor.document;
         if (window.activeTextEditor !== editor || doc.version !== p.version || !eligible(editor)) return clear();
@@ -218,11 +255,13 @@ export function activate(context: vs.ExtensionContext) {
         if (!editor.selection.active.isEqual(start)) {
             p.trace?.event('jump');
             if (active) active.anchor = edit.start;
+            p.armed = true;
             editor.selection = new vs.Selection(start, start);
             editor.revealRange(new vs.Range(start, start), vs.TextEditorRevealType.InCenterIfOutsideViewport);
-            update(vs.l10n.t('Tab to apply'));
+            renderNext(p);
             return;
         }
+        p.applying = true;
         const end = doc.positionAt(edit.end);
         try {
             if (!await editor.edit(b => b.replace(new vs.Range(start, end), edit.text)) && pending === p) clear();
@@ -237,12 +276,13 @@ export function activate(context: vs.ExtensionContext) {
             if (manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: Enable suggestions and select a supported local code file.'));
             return;
         }
-        clear(false, 'superseded');
+        clear(true, 'superseded');
+        setContext('active', true);
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
         const doc = editor.document, version = doc.version, pos = editor.selection.active;
         const batch: Batch = { controller, editor, version, anchor: doc.offsetAt(pos), queue: [],
-            trace, accepted: 0, advancing: false, done: false };
+            trace, accepted: 0, done: false };
         active = batch;
         update(vs.l10n.t('Predicting…'));
         try {
@@ -262,7 +302,6 @@ export function activate(context: vs.ExtensionContext) {
             }, token, signal, trace, {
                 append(edit) {
                     if (active !== batch || signal.aborted) return;
-                    if (!delivered) void commands.executeCommand('setContext', 'cursorTab.streaming', true);
                     delivered++;
                     batch.queue.push(edit);
                     showNext(batch);
@@ -275,7 +314,6 @@ export function activate(context: vs.ExtensionContext) {
             });
             if (active !== batch) return trace?.failure(signal, false);
             batch.done = true;
-            if (delivered) void commands.executeCommand('setContext', 'cursorTab.streaming', false);
             batch.queue.push(...edits.slice(delivered));
             showNext(batch);
             if (edits.length) trace?.finish(batch.first ?? 'stale');
@@ -305,30 +343,80 @@ export function activate(context: vs.ExtensionContext) {
         }
     }
 
+    // VS Code can publish edits before the corresponding selection, even across ticks.
+    function afterCaret(batch: Batch, from: number, ready: () => void) {
+        const resume = () => {
+            if (active !== batch || batch.settling?.resume !== resume || !atAnchor(batch)) return;
+            clearTimeout(timer);
+            batch.settling = undefined;
+            ready();
+        };
+        batch.settling = { from, resume };
+        timer = setTimeout(() => {
+            if (active !== batch || batch.settling?.resume !== resume) return;
+            if (atAnchor(batch)) return resume();
+            timer = setTimeout(() => {
+                if (active !== batch || batch.settling?.resume !== resume) return;
+                if (atAnchor(batch)) resume();
+                else clear(true, 'selection-changed');
+            }, 250);
+        }, 0);
+    }
+
+    function normalizedChange(p: Pending | undefined, change: vs.TextDocumentContentChangeEvent) {
+        // Native Tab can replay part or all of a typed prefix instead of inserting only the tail.
+        const { rangeLength, rangeOffset, text } = change;
+        if (!p?.inline || !p.prefix || !rangeLength || rangeLength > p.prefix.length ||
+            rangeOffset + rangeLength !== p.queue[0].start || text.length <= rangeLength ||
+            !text.startsWith(p.prefix.slice(-rangeLength))) return change;
+        return { rangeOffset: rangeOffset + rangeLength, rangeLength: 0, text: text.slice(rangeLength) };
+    }
+
     function changed(event: vs.TextDocumentChangeEvent) {
         const editor = window.activeTextEditor;
         if (!editor || editor.document !== event.document || !event.contentChanges.length) return;
         const p = pending;
-        const [change] = event.contentChanges;
+        const change = normalizedChange(p, event.contentChanges[0]);
         const batch = active;
         const edit = p?.queue[0];
         if (batch && p && edit && !event.reason && event.contentChanges.length === 1 &&
             p.editor === editor && event.document.version === p.version + 1 &&
-            change.rangeOffset === edit.start && change.rangeLength === edit.end - edit.start &&
-            change.text === edit.text) {
-            p.trace?.event('edit-matched');
-            batch.queue.shift();
-            batch.accepted++;
-            batch.version = event.document.version;
-            batch.anchor = edit.start + edit.text.length;
-            batch.advancing = true;
-            clearPreview(false);
-            // Let VS Code settle the caret before presenting the next rebased edit.
-            timer = setTimeout(() => {
-                batch.advancing = false;
-                showNext(batch);
-            }, 0);
-            return;
+            change.rangeOffset === edit.start && change.rangeLength === edit.end - edit.start) {
+            const partial = p.inline && change.text.length > 0 && change.text.length < edit.text.length &&
+                edit.text.startsWith(change.text);
+            if (partial || change.text === edit.text) {
+                batch.version = event.document.version;
+                batch.anchor = edit.start + change.text.length;
+                clearTimeout(timer);
+                if (partial) {
+                    // Subsequent offsets already include the entire prediction.
+                    p.prefix = (p.prefix ?? '') + change.text;
+                    p.trace?.event('prefix-matched');
+                    p.version = batch.version;
+                    batch.queue[0] = { start: batch.anchor, end: batch.anchor,
+                        text: edit.text.slice(change.text.length) };
+                    afterCaret(batch, edit.start, () => {
+                        if (pending === p) triggerInline(p);
+                    });
+                    return;
+                }
+                p.trace?.event('edit-matched');
+                batch.queue.shift();
+                batch.accepted++;
+                // VS Code may keep the caret at the start of a replaced range.
+                if (change.rangeLength) batch.replacedStart = edit.start;
+                clearPreview(false);
+                afterCaret(batch, edit.start, () => {
+                    if (batch.replacedStart !== undefined && batch.replacedStart !== batch.anchor &&
+                        editor.document.offsetAt(editor.selection.active) === batch.replacedStart) {
+                        const end = editor.document.positionAt(batch.anchor);
+                        editor.selection = new vs.Selection(end, end);
+                    }
+                    batch.replacedStart = undefined;
+                    showNext(batch);
+                });
+                return;
+            }
         }
         clear(false, 'document-changed');
         if (!editorEnabled() || blocked) return;
@@ -336,7 +424,52 @@ export function activate(context: vs.ExtensionContext) {
             log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
             return;
         }
-        timer = setTimeout(() => void request(editor), 350);
+        if (!folder(editor)) return;
+        const wait = debounce = { editor, version: event.document.version, start: change.rangeOffset,
+            end: change.rangeOffset + change.text.length, anchor: undefined as number | undefined };
+        setContext('active', true);
+        timer = setTimeout(() => {
+            if (debounce !== wait) return;
+            debounce = undefined;
+            setContext('active', false);
+            if (sameInput(wait)) void request(editor);
+        }, 350);
+    }
+
+    function sameInput(wait: Debounce, interim = false) {
+        const { editor } = wait;
+        if (editor !== window.activeTextEditor || editor.document.version !== wait.version ||
+            !editor.selection.isEmpty || editor.selections.length !== 1) return false;
+        const at = editor.document.offsetAt(editor.selection.active);
+        // The selection update for typing (including auto-pairs) follows the document event.
+        if (interim && at === wait.start && wait.end > wait.start) return true;
+        if (wait.anchor === undefined && at >= wait.start && at <= wait.end) wait.anchor = at;
+        return wait.anchor === at;
+    }
+
+    function atAnchor(batch: Batch) {
+        const at = batch.editor.document.offsetAt(batch.editor.selection.active);
+        return at === batch.anchor || at === batch.replacedStart;
+    }
+
+    function selectionChanged(event: vs.TextEditorSelectionChangeEvent) {
+        const editor = event.textEditor;
+        if (editor !== window.activeTextEditor) return;
+        if (debounce && !sameInput(debounce, event.kind === undefined)) return clear(true, 'selection-changed');
+        if (!active) return;
+        if (editor !== active.editor || !eligible(editor)) return clear(true, 'selection-changed');
+        if (atAnchor(active)) return active.settling?.resume();
+        // Consecutive document events can precede the final caret event for typing.
+        if (event.kind === undefined && active.settling?.from === editor.document.offsetAt(editor.selection.active)) return;
+        const at = editor.document.offsetAt(editor.selection.active);
+        if (pending && !pending.inline && pending.version === editor.document.version &&
+            at === pending.queue[0].start) {
+            active.anchor = at;
+            pending.armed = true;
+            renderNext(pending);
+            return;
+        }
+        clear(true, 'selection-changed');
     }
 
     const inlineTraces = new WeakMap<vs.InlineCompletionItem, Trace>();
@@ -385,7 +518,7 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     refreshInline();
-    context.subscriptions.push(status, decoration,
+    context.subscriptions.push(status,
         { dispose() { inline?.dispose(); } },
         workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('cursorTab.editor.enabled')) {
@@ -416,13 +549,7 @@ export function activate(context: vs.ExtensionContext) {
         workspace.onDidChangeWorkspaceFolders(() => clear(true)),
         workspace.onDidChangeTextDocument(changed),
         window.onDidChangeActiveTextEditor(() => clear(false, 'editor-changed')),
-        window.onDidChangeTextEditorSelection(e => {
-            if (e.textEditor !== window.activeTextEditor) return;
-            if (!active) return;
-            const editor = e.textEditor;
-            if (editor !== active.editor || !eligible(editor) ||
-                editor.document.offsetAt(editor.selection.active) !== active.anchor) clear(true, 'selection-changed');
-        }),
+        window.onDidChangeTextEditorSelection(selectionChanged),
         { dispose() { clearTimeout(timer); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
     );
     update();

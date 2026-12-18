@@ -17,7 +17,8 @@ function session(grants, root, messages = {}, initial = {}) {
     InlineCompletionItem:class {constructor(text){this.insertText=text}}, Range:class {constructor(start,end){this.start=start;this.end=end}},
     l10n:{t:(key,...args)=>(messages[key]??key).replace(/\{(\d+)\}/g,(_,n)=>args[n])},
     env:{appRoot:root}, ConfigurationTarget:{}, StatusBarAlignment:{}, ThemeColor:class{},
-    RelativePattern:class {constructor(root){this.root=root}}, Uri:{parse:v=>({fsPath:v})},
+    OverviewRulerLane:{Right:4},
+    RelativePattern:class {constructor(root){this.root=root}}, Uri:{joinPath:(_, ...parts)=>parts.join("/"),parse:v=>({fsPath:v})},
     window:{
       createOutputChannel(name){
         assert.equal(name,'Cursor Tab')
@@ -296,7 +297,7 @@ test('status bar uses the custom mark and keeps the extension name accessible',a
 
 function shellEditor(s) {
   const doc = {
-    version:1,languageId:'shellscript',lineCount:2,uri:{scheme:'file',path:'/private/path.sh'},
+    version:1,languageId:'shellscript',lineCount:2,lineAt:()=>({range:{end:{line:1,character:0}}}),uri:{scheme:'file',path:'/private/path.sh'},
     getText:()=> '# secret_source\n', offsetAt:()=>16
   }
   const pos={line:1,character:0,isEqual:other=>other===pos}
@@ -669,4 +670,117 @@ test('a known conflict retracts a pending replacement before the stream ends',as
   s.stream.push(null)
   await s.requestDone
   assert.match(s.output.at(-1),/issue=overlap fallback=none/)
+})
+
+test('typing a prefix and accepting another word keeps the streamed queue and does not request again',async()=>{
+  const s=await streamingEditor()
+  pushFrame(s.stream,ranged(2,2,'--release --verbose'))
+  await tick()
+  s.insert('-')
+  s.insert('-release')
+  s.insert(' ')
+  assert.equal(s.inlineItems()[0].insertText,'--verbose')
+  pushFrame(s.stream,ranged(3,2,'next'))
+  pushFrame(s.stream,{},2)
+  s.stream.push(null)
+  await s.requestDone
+  s.insert('--verbose')
+  await wait(5)
+  assert.equal(s.inlineItems()[0].insertText,'\nnext')
+  s.insert('\nnext')
+  await wait(380)
+  assert.equal(s.sent.length,1)
+  assert.equal(s.inlineItems().length,0)
+})
+
+test('new requests hide stale native inline items before triggering a replacement',async()=>{
+  const s=session([],undefined,{}, {'editor.enabled':true})
+  shellEditor(s)
+  const events=[]
+  s.vscode.commands.executeCommand=async (command,...args)=>{
+    if(command.startsWith('editor.'))events.push(command)
+  }
+  s.frames=[[0,{text:'old'}],[2,{}]]
+  await s.command('suggest')
+  s.frames=[[0,{text:'new'}],[2,{}]]
+  await s.command('suggest')
+  s.frames=[[2,{}]]
+  await s.command('suggest')
+  assert.deepEqual(events,['trigger','hide','trigger','hide'].map(x=>'editor.action.inlineSuggest.'+x))
+})
+
+test('moving away or dismissing before the debounce deadline suppresses automatic work',async()=>{
+  const s=await streamingEditor()
+  await s.command('dismiss')
+  await s.requestDone
+  s.insert('x')
+  s.move()
+  await wait(370)
+  assert.equal(s.sent.length,1)
+  s.insert('y')
+  await s.command('dismiss')
+  await wait(370)
+  assert.equal(s.sent.length,1)
+})
+
+test('Tab and Escape yield to native editor contexts and indentation has a separate NES shortcut',()=>{
+  const keys=require('../package.json').contributes.keybindings
+  const tab=keys.find(k=>k.key==='tab')
+  assert.match(tab.when,/cursorTab.canTab/)
+  assert.match(tab.when,/!inlineSuggestionVisible/)
+  assert.ok(keys.some(k=>k.command===tab.command&&k.key!=='tab'&&!k.when.includes('canTab')))
+  for(const k of keys){
+    assert.match(k.when,/!suggestWidgetVisible/)
+    assert.match(k.when,/!inSnippetMode/)
+  }
+})
+
+test('delayed selection events preserve the prefix and next edit without reviving dismissed work',async()=>{
+  const s=await streamingEditor()
+  const editor=s.vscode.window.activeTextEditor
+  const doc=editor.document
+  let text=doc.getText(),offset=text.length
+  doc.getText=()=>text
+  doc.offsetAt=()=>offset
+  pushFrame(s.stream,ranged(2,2,'hello'))
+  pushFrame(s.stream,ranged(3,2,'world'))
+  await tick()
+  for(const part of ['he','llo']){
+    const change={rangeOffset:offset,rangeLength:0,text:part}
+    text+=part
+    doc.version++
+    s.change({document:doc,contentChanges:[change]})
+    await wait(20)
+    assert.equal(s.signal.aborted,false)
+    offset+=part.length
+    s.select({textEditor:editor})
+    await tick()
+    assert.equal(s.inlineItems()[0].insertText,part==='he'?'llo':'\nworld')
+  }
+  s.command('dismiss')
+  await s.requestDone
+  assert.equal(s.inlineItems().length,0)
+})
+
+test('native Tab may replace a typed prefix with the whole suggestion, only an exact match keeps NES', async()=>{
+  for(const initial of ['--rele','--test']){
+    const s=await streamingEditor()
+    const editor=s.vscode.window.activeTextEditor,doc=editor.document
+    const start=doc.getText().length
+    const whole='--release --verbose'
+    pushFrame(s.stream,ranged(2,2,whole))
+    pushFrame(s.stream,ranged(3,2,'next'))
+    await tick()
+    s.insert('--rele')
+    const text=initial+whole.slice(6)
+    doc.version++
+    doc.offsetAt=()=>start+text.length
+    s.change({document:doc,contentChanges:[{rangeOffset:start,rangeLength:6,text}]})
+    s.select({textEditor:editor})
+    await wait(8)
+    if(initial==='--rele') assert.equal(s.inlineItems()[0].insertText,'\nnext')
+    else assert.equal(s.inlineItems().length,0)
+    await s.command('dismiss')
+    await s.requestDone
+  }
 })

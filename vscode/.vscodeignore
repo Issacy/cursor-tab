@@ -1,6 +1,7 @@
 **
 !dist/extension.js
 !assets/icon.png
+!assets/next-edit.svg
 !assets/cursor-tab.ttf
 !package.json
 !package.nls.json

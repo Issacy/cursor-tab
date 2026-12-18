@@ -87,7 +87,7 @@ function planner(source: string, offset: number, { editor, trace }: PlanOptions,
         }
         return edits;
     }
-    return { advance, finish };
+    return { advance, finish, requestText: (line: number) => plan.requestText(line) };
 }
 
 export function planEdits(source: string, candidates: Candidate[], offset: number, options: PlanOptions = {}): Edit[] {
@@ -189,10 +189,13 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
 export async function predict(connections: Connections, doc: Snapshot, token: string, signal: AbortSignal,
     trace?: Trace, preview?: Preview): Promise<Edit[]> {
     signal.throwIfAborted();
-    trace?.snapshot(doc.line, doc.column, doc.text);
+    const editor = !!preview;
+    const plan = planner(doc.text, doc.offset, { editor, trace }, preview);
+    const contents = editor ? plan.requestText(doc.line) : doc.text;
+    trace?.snapshot(doc.line, doc.column, doc.text, contents.length);
     const data = Buffer.from(JSON.stringify({
         currentFile: {
-            relativeWorkspacePath: doc.path, contents: doc.text, languageId: doc.language,
+            relativeWorkspacePath: doc.path, contents, languageId: doc.language,
             cursorPosition: { line: doc.line, column: doc.column }
         },
         modelName: '', diffHistory: [], supportsCpt: true, supportsCrlfCpt: true
@@ -200,8 +203,6 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
     const head = Buffer.alloc(5);
     head.writeUInt32BE(data.length, 1);
     if (trace) trace.stage = 'request';
-    const editor = !!preview;
-    const plan = planner(doc.text, doc.offset, { editor, trace }, preview);
     const connecting = trace && performance.now();
     const lease = connections.acquire(token);
     const connected = trace && !lease.reused ? () => { trace.connectMs = Math.round(performance.now() - connecting!); } : undefined;

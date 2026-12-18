@@ -10,13 +10,13 @@ An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline comple
 
 ## Get started
 
-**What gets sent to Cursor?** Each editor request includes the **entire active file, including unsaved changes**, its file path, language and cursor position. Editor suggestions are off by default. Enabling them covers all trusted windows, including remote and virtual workspaces. Turn them off before editing sensitive code.
+**What gets sent to Cursor?** Editor requests include **text from the active file, including unsaved changes**, along with the file path, language and cursor position. Smaller files are sent in full. See [Data and access](#data-and-access) for the large-file policy. Editor suggestions are off by default. Enabling them covers all trusted windows, including remote and virtual workspaces. Turn them off before editing sensitive code.
 
 1. Download [the VSIX from the latest release](https://github.com/Issacy/cursor-tab/releases/latest). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
 2. Open a file or create a new document in a trusted window. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
 3. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
 4. If the status bar shows **Off**, click it and confirm to enable editor suggestions. If it already shows **On**, you can start typing.
-5. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 350 ms, or run **Cursor Tab: Request Suggestion**.
+5. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 250 ms, or run **Cursor Tab: Request Suggestion**.
 
 The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Standalone files and untitled documents work without a workspace folder. VS Code provides a workspace-relative path for project files and may return an absolute path for standalone files.
 
@@ -49,7 +49,11 @@ Terminal requests send the current line **including arguments**, caret position 
 
 ## Data and access
 
-No other files or edit history are attached. The user setting `cursorTab.editor.maxFileChars` defaults to 1,000,000 UTF-16 code units, including line endings. Longer documents are skipped. Set it to `0` to remove the limit. Highlighting settings and line count have no effect.
+`cursorTab.editor.debounceMs` controls how long the editor waits after the last keystroke before requesting an automatic suggestion. The default is 250 ms. Set it to `0` to request immediately. Manual requests, predictions after acceptance and terminal suggestions keep their own timing.
+
+`cursorTab.editor.maxFileChars` defaults to 5,000,000 UTF-16 code units, including line endings. Longer documents are skipped. Set it to `0` to remove the limit. Your existing overrides still apply.
+
+Below 50,000 units the editor sends the full document. At or above that threshold it keeps up to 600 lines of text around the caret, shifting the window at either end of the file. Other lines keep only their line breaks so line numbers stay intact. Files with 600 lines or fewer can still be sent in full, including long single lines. The extension calculates edits against the full local document. No other files or edit history are attached.
 
 The user setting `cursorTab.editor.excludeGlobs` defaults to `**/.env*`, `**/*.pem`, `**/*.key`, `**/*.cert`, `**/*.crt`, `**/.dev.vars` and `**/secrets.yml`. Your list replaces these patterns immediately. Set it to `[]` to disable file exclusions. Patterns match the path returned by VS Code. Files such as SSH private keys may fall outside the defaults.
 
@@ -70,7 +74,7 @@ Each request has a local number, trigger, elapsed milliseconds, HTTP status when
 
 The editor and terminal share an HTTP/2 connection for the same account in one window. It closes after 30 seconds idle. `connection=new` or `connection=reused` identifies the session used for a request. `headersMs`, `firstEditMs`, `firstPresentMs` and `ms` measure elapsed time from request start to the response headers, first complete candidate with a text field, first preview request and completion of processing. These times exclude the editor debounce. `firstShownMs` comes from the optional inline display callback and may arrive after the result line. A dash means no measurement was available.
 
-For automatic editor suggestions, `debounceMs` measures the wait after typing and `inputToShownMs` includes it through the first display callback. Terminal timings start at provider invocation and include its debounce. `connectMs` measures new connection setup. `firstDataMs` measures time to the first response body chunk. Known network errors include a code such as `ECONNRESET`.
+`chars` and `sentChars` show the original and transmitted text lengths in UTF-16 units. For automatic editor suggestions, `debounceMs` measures the wait after typing and `inputToShownMs` includes it through the first display callback. Terminal timings start at provider invocation and include its debounce. `connectMs` measures new connection setup. `firstDataMs` measures time to the first response body chunk. Known network errors include a code such as `ECONNRESET`.
 
 Follow `event=preview` through trigger, handoff, display and dismissal. `visibility=unavailable` means there is no display callback. `edit=2/3` identifies the second edit of three. The total is `?` while streaming. `edit-matched` can also mean you typed the same text. Only a confirmed acceptance logs `accepted`. Follow `continuation start parent=12` back to request #12.
 

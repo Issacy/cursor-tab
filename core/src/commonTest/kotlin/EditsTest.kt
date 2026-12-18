@@ -3,6 +3,33 @@ package tab
 import kotlin.test.*
 
 class EditsTest {
+    @Test fun contextThresholdAndEdges() {
+        val rows = List(1000) { "x".repeat(49) }
+        val short = rows.joinToString("\n")
+        assertEquals(49_999, short.length)
+        assertEquals(short, EditPlan(short).requestText(500))
+        val source = short + "!"
+        val plan = EditPlan(source)
+        for ((caret, start) in listOf(0 to 0, 300 to 0, 500 to 200, 999 to 400)) {
+            val expected = source.split('\n').mapIndexed { i, line ->
+                if (i in start until start + 600) line else ""
+            }.joinToString("\n")
+            assertEquals(expected, plan.requestText(caret))
+        }
+        val longLine = "😀".repeat(30_000)
+        assertEquals(longLine, EditPlan(longLine).requestText(0))
+    }
+
+    @Test fun contextPreservesCrlfAndTrailingEmptyLine() {
+        val row = "😀".repeat(50)
+        val source = (row + "\r\n").repeat(700)
+        val plan = EditPlan(source)
+        assertEquals((row + "\r\n").repeat(600) + "\r\n".repeat(100), plan.requestText(0))
+        assertEquals("\r\n".repeat(101) + (row + "\r\n").repeat(599), plan.requestText(700))
+        plan.replace(700, 700, row + "!")
+        assertEquals(listOf(Edit(source.length - 2, source.length - 2, "!")), plan.edits)
+    }
+
     @Test fun multiEdit() {
         val plan = EditPlan("foo()\r\nfoo()")
         plan.replace(1, 1, "hello()")

@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.22",
+  "version": "0.2.23",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -113,10 +113,18 @@
           "scope": "application",
           "markdownDescription": "%config.editor.excludeGlobs%"
         },
+        "cursorTab.editor.debounceMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 250,
+          "scope": "application",
+          "markdownDescription": "%config.editor.debounceMs%"
+        },
         "cursorTab.editor.maxFileChars": {
           "type": "integer",
           "minimum": 0,
-          "default": 1000000,
+          "default": 5000000,
           "scope": "application",
           "markdownDescription": "%config.editor.maxFileChars%"
         }

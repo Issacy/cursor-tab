@@ -8,6 +8,7 @@ class Predictions(source: String) {
     private val plan = EditPlan(source)
 
     val lineCount get() = plan.lineCount
+    fun requestText(cursorLine: Int): String = plan.requestText(cursorLine)
     fun tryReplace(first: Int, last: Int, text: String): String? = try {
         plan.replace(first, last, text)
         null

@@ -17,6 +17,30 @@ class EditPlan(private val source: String) {
     private val used = mutableListOf<IntRange>()
     private val deltas = mutableListOf<Pair<Int, Int>>()
 
+    /** Keep the original line numbers on the wire. The caret line is zero-based. */
+    fun requestText(cursorLine: Int): String {
+        val radius = 300
+        val width = radius * 2
+        if (source.length < 50_000 || lineCount <= width) return source
+
+        val first = (cursorLine - radius).coerceIn(0, lineCount - width)
+        val end = first + width
+        val until = starts.getOrNull(end) ?: source.length
+        // Include the last visible line's terminator in the original slice.
+        return blankLines(0, first) + source.substring(starts[first], until) + blankLines(end, lineCount - 1)
+    }
+
+    private fun blankLines(from: Int, end: Int): String {
+        if (from >= end) return ""
+        if (eol == "\n") return "\n".repeat(end - from)
+        return buildString {
+            for (line in from until end) {
+                if (source.getOrNull(starts[line + 1] - 2) == '\r') append('\r')
+                append('\n')
+            }
+        }
+    }
+
     fun replace(first: Int, last: Int, replacement: String) {
         if (source.isEmpty() && queue.isNotEmpty()) throw InvalidRange("ambiguous-empty")
         if (first < 1 || last < 0) throw InvalidRange("nonpositive")

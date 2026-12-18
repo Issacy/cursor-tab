@@ -122,8 +122,8 @@ export class Trace {
     private stripEol = 0;
     private detail = '';
 
-    snapshot(line: number, column: number, text: string) {
-        this.write(`request caret=${line + 1}:${column + 1} chars=${text.length} eol=${text.includes('\r\n') ? 'CRLF' : 'LF'}`);
+    snapshot(line: number, column: number, text: string, sentChars: number) {
+        this.write(`request caret=${line + 1}:${column + 1} chars=${text.length} eol=${text.includes('\r\n') ? 'CRLF' : 'LF'} sentChars=${sentChars}`);
     }
 
     response(status: number) {
@@ -213,7 +213,7 @@ export class Trace {
         }
         if (outcome === 'size' && doc) {
             const chars = doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end);
-            const limit = vs.workspace.getConfiguration('cursorTab').get('editor.maxFileChars', 1_000_000);
+            const limit = vs.workspace.getConfiguration('cursorTab').get('editor.maxFileChars', 5_000_000);
             this.detail = ' setting=cursorTab.editor.maxFileChars chars=' + chars + ' limit=' + Number(limit);
         }
         if (outcome === 'protected-file') this.detail = ' setting=cursorTab.editor.excludeGlobs';

@@ -475,6 +475,77 @@ test('file glob overrides replace defaults with debug-only feedback and allow fi
   assert.doesNotMatch(s.output.join(' '),/private|secrets.yml|credentials|secret_source/)
 })
 
+test('editor debounce follows the live setting and only delays typing',async t=>{
+  const s=await session([],undefined,{}, {'editor.enabled':true})
+  const doc=shellEditor(s)
+  s.frames=[[2,{}]]
+  const type=()=>{
+    doc.version++
+    s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  }
+  t.mock.timers.enable({apis:['setTimeout']})
+  type()
+  t.mock.timers.tick(200)
+  type()
+  t.mock.timers.tick(249)
+  await tick()
+  assert.equal(s.sent.length,0)
+  t.mock.timers.tick(1)
+  await tick()
+  assert.equal(s.sent.length,1)
+  const setting=require('../package.json').contributes.configuration.properties['cursorTab.editor.debounceMs']
+  assert.equal(setting.default,250)
+  assert.equal(setting.scope,'application')
+  assert.equal(setting.minimum,0)
+  for(const [value,ms] of [[960,960],[0,0],[-2,250],['1',250],[1.5,250],[2147483648,250]]){
+    await s.vscode.workspace.getConfiguration().update('editor.debounceMs',value)
+    const count=s.sent.length
+    type()
+    if(ms>0){
+      t.mock.timers.tick(ms-1)
+      await tick()
+      assert.equal(s.sent.length,count)
+    }
+    t.mock.timers.tick(ms?1:0)
+    await tick()
+    assert.equal(s.sent.length,count+1)
+  }
+  await s.vscode.workspace.getConfiguration().update('editor.debounceMs',3000)
+  type()
+  const before=s.sent.length
+  await s.command('suggest')
+  t.mock.timers.tick(3000)
+  await tick()
+  assert.equal(s.sent.length,before+1)
+})
+
+test('large editor requests preserve line numbers and plan edits against the original text',async()=>{
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+  const doc=shellEditor(s)
+  const lines=Array.from({length:1200},(_,i)=>String(i)+'x'.repeat(50)+'😀')
+  const text=lines.join('\r\n')
+  const pos={line:600,character:lines[600].length,isEqual:other=>pos===other}
+  const caret=lines.slice(0,601).join('\r\n').length
+  const editor=s.vscode.window.activeTextEditor
+  editor.selection.active=pos
+  doc.getText=()=>text
+  doc.lineCount=lines.length
+  doc.offsetAt=p=>p===pos?caret:text.length
+  s.frames=[[0,ranged(601,601,lines[600]+'!')],[0,ranged(602,602,lines[601]+'?')],[2,{}]]
+  await s.command('toggleLog')
+  await s.command('suggest')
+  const request=s.sent[0]
+  const expected=lines.map((x,i)=>i>=300&&i<900?x:'').join('\r\n')
+  assert.equal(request.contents.length,expected.length)
+  assert.equal(request.contents,expected)
+  assert.deepEqual(request.cursorPosition,{line:600,column:pos.character})
+  assert.equal(s.inline.provideInlineCompletionItems(doc,pos)[0].insertText,'!')
+  const next=caret+1+2+lines[601].length
+  assert.ok(s.output.some(line=>line.includes('offsets='+caret+'..'+caret+'(1),'+next+'..'+next+'(1)')))
+  assert.ok(s.output.some(line=>line.includes('sentChars='+expected.length)))
+  assert.doesNotMatch(s.output.join(' '),/xxxxx/)
+})
+
 test('editor file length uses one inclusive configurable limit and never arms Esc on skip',async()=>{
   const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,largeFileOptimizations:false})
   const doc=shellEditor(s)
@@ -487,7 +558,7 @@ test('editor file length uses one inclusive configurable limit and never arms Es
   s.frames=[[2,{}]]
   s.vscode.window.showInformationMessage=()=>assert.fail('unexpected notification')
   await s.command('toggleLog')
-  for(const [limit,units,skip] of [[undefined,1000000,false],[undefined,1000001,true],[0,2000000,false],[16,16,false],[16,17,true]]){
+  for(const [limit,units,skip] of [[undefined,5000000,false],[undefined,5000001,true],[0,6000000,false],[1000000,1000001,true],[16,16,false],[16,17,true]]){
     doc.lineCount=units>300001?300001:2
     length=units
     doc.version++
@@ -502,7 +573,7 @@ test('editor file length uses one inclusive configurable limit and never arms Es
     assert.equal(s.sent.length,before+(skip?0:1))
     if(skip){
       assert.match(s.output.at(-1),/manual result=size .*editor.maxFileChars/)
-      assert.ok(s.output.at(-1).includes(`chars=${units} limit=${limit??1000000}`))
+      assert.ok(s.output.at(-1).includes(`chars=${units} limit=${limit??5000000}`))
       assert.doesNotMatch(s.output.at(-1),/frames=|http=/)
     }
   }
@@ -776,7 +847,7 @@ test('diagnostics measure input through visibility and report only recognized ne
   s.inline.handleDidShowCompletionItem(s.inlineItems()[0])
   const log=s.output.join('\n')
   assert.match(log,/auto result=inline .*debounceMs=\d+.*firstDataMs=\d+/)
-  assert.ok(Number(/inputToShownMs=(\d+)/.exec(log)?.[1])>=320)
+  assert.ok(Number(/inputToShownMs=(\d+)/.exec(log)?.[1])>=225)
   await s.command('dismiss')
   s.connections.at(-1).emit('goaway')
   for(const code of ['ECONNRESET','secret_code']){

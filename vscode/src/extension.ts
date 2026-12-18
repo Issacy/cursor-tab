@@ -216,6 +216,11 @@ export function activate(context: vs.ExtensionContext) {
         return (languages[languageId] ?? languages['*']) !== false;
     }
 
+    function editorDebounceMs() {
+        const ms = config().get<number>('editor.debounceMs', 250);
+        return Number.isInteger(ms) && ms >= 0 && ms <= 2_147_483_647 ? ms : 250;
+    }
+
     function documentSkipReason(doc: vs.TextDocument, automatic = false) {
         if (!workspace.isTrusted) return 'untrusted';
         if (!editorEnabled()) return 'disabled';
@@ -226,7 +231,7 @@ export function activate(context: vs.ExtensionContext) {
             const path = documentPath(doc);
             if (exclusions.some(rule => rule.match(path))) return 'protected-file';
         }
-        const limit = config().get<number>('editor.maxFileChars', 1_000_000);
+        const limit = config().get<number>('editor.maxFileChars', 5_000_000);
         // Use the end offset to include line endings without copying the full buffer.
         if (limit > 0 && doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end) > limit) return 'size';
     }
@@ -280,7 +285,7 @@ export function activate(context: vs.ExtensionContext) {
         if (!signedIn) return signIn();
         const choice = await window.showWarningMessage(
             vs.l10n.t('Enable Cursor Tab in all trusted windows?'),
-            { modal: true, detail: vs.l10n.t('Cursor receives the full document including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position. This includes standalone files and untitled documents. Turn this off before editing secrets.') },
+            { modal: true, detail: vs.l10n.t('Cursor receives the document text (up to 600 lines of content for files of 50,000 UTF-16 units or more), including unsaved edits, file path (possibly absolute outside a workspace), language and cursor position. This includes standalone files and untitled documents. Turn this off before editing secrets.') },
             vs.l10n.t('Enable')
         );
         if (!signal.aborted && choice === vs.l10n.t('Enable')) await setEnabled(true);
@@ -554,7 +559,7 @@ export function activate(context: vs.ExtensionContext) {
             setContext('active', false);
             if (sameInput(wait)) void request(editor, 'auto', undefined, wait.inputAt);
             else cancelWait(wait, 'selection-changed');
-        }, 350);
+        }, editorDebounceMs());
     }
 
     function sameInput(wait: Debounce, interim = false) {

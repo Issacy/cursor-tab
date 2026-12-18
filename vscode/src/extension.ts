@@ -1,3 +1,4 @@
+import { Minimatch } from 'minimatch';
 import { createPreview } from './preview';
 import { Connections } from './connections';
 import { registerLogging, type EditorOrigin, type Trace } from './logging';
@@ -9,7 +10,6 @@ import { login } from './auth';
 import { Edit, HttpFailure, InvalidResponse, predict, TabDenied } from './transport';
 
 const secret = 'cursorTab.accessToken';
-const maxChars = 100_000;
 type Debounce = {
     editor: vs.TextEditor;
     version: number;
@@ -53,7 +53,6 @@ export function activate(context: vs.ExtensionContext) {
     const config = () => workspace.getConfiguration('cursorTab');
     let session = new AbortController();
     const editorEnabled = () => !session.signal.aborted && config().get<boolean>('editor.enabled', false) === true;
-    const canPredict = () => editorEnabled() && loginState === 'ready';
     const setEnabled = (value: boolean) => config().update('editor.enabled', value, vs.ConfigurationTarget.Global);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let debounce: Debounce | undefined;
@@ -129,7 +128,7 @@ export function activate(context: vs.ExtensionContext) {
         status.text = '$(cursor-tab-mark) ' + message;
         status.accessibilityInformation = { label: 'Cursor Tab, ' + message };
         status.tooltip = 'Cursor Tab · ' + (needsLogin ? vs.l10n.t('Sign in via browser')
-            : vs.l10n.t('Toggle editor suggestions for all trusted workspaces'));
+            : vs.l10n.t('Toggle editor suggestions in all trusted windows'));
         status.command = needsLogin ? 'cursorTab.signIn' : 'cursorTab.toggle';
         status.show();
     }
@@ -179,21 +178,38 @@ export function activate(context: vs.ExtensionContext) {
         update();
     }
 
-    function folder(editor?: vs.TextEditor) {
-        if (!workspace.isTrusted || !editor) return;
-        return workspace.getWorkspaceFolder(editor.document.uri)?.uri;
+    function readExclusions() {
+        const value = config().get<unknown>('editor.excludeGlobs');
+        const patterns: unknown[] = Array.isArray(value) ? value : config().inspect<string[]>('editor.excludeGlobs')?.defaultValue ?? [];
+        return patterns.filter((pattern): pattern is string => typeof pattern === 'string' && !!pattern.trim())
+            .map(pattern => new Minimatch(pattern.trim().replace(/\\/g, '/'), {
+                platform: 'linux',
+                dot: true, nocase: process.platform === 'win32', nonegate: true, nocomment: true
+            }));
+    }
+    let exclusions = readExclusions();
+
+    function documentPath(doc: vs.TextDocument) {
+        return workspace.asRelativePath(doc.uri, false).replace(/\\/g, '/');
+    }
+
+    function documentSkipReason(doc: vs.TextDocument) {
+        if (!workspace.isTrusted) return 'untrusted';
+        if (!editorEnabled()) return 'disabled';
+        if (loginState !== 'ready') return loginState === 'missing' ? 'signed-out' : loginState;
+        if (doc.isClosed) return 'inactive';
+        if (exclusions.length && doc.uri.path) {
+            const path = documentPath(doc);
+            if (exclusions.some(rule => rule.match(path))) return 'protected-file';
+        }
+        const limit = config().get<number>('editor.maxFileChars', 1_000_000);
+        // Use the end offset to include line endings without copying the full buffer.
+        if (limit > 0 && doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end) > limit) return 'size';
     }
 
     function skipReason(editor: vs.TextEditor) {
-        const doc = editor.document;
-        if (!canPredict()) return 'disabled';
-        if (!folder(editor)) return 'outside-project';
-        if (doc.isClosed) return 'inactive';
-        if (editor.selections.length !== 1 || !editor.selection.isEmpty) return 'selection';
-        if (['plaintext', 'log', 'dotenv'].includes(doc.languageId)) return 'language';
-        if (doc.lineCount > maxChars || doc.getText().length > maxChars) return 'size';
-        const path = doc.uri.path;
-        if (/(^|\/)(\.git|\.ssh|\.aws|\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials)(\/|$)|\.(pem|key|pfx|p12|kdbx)$/i.test(path)) return 'protected-file';
+        return documentSkipReason(editor.document) ??
+            (editor.selections.length !== 1 || !editor.selection.isEmpty ? 'selection' : undefined);
     }
 
     function eligible(editor: vs.TextEditor) {
@@ -239,8 +255,8 @@ export function activate(context: vs.ExtensionContext) {
         if (signal.aborted) return;
         if (!signedIn) return signIn();
         const choice = await window.showWarningMessage(
-            vs.l10n.t('Enable Cursor Tab for all trusted workspaces?'),
-            { modal: true, detail: vs.l10n.t('Cursor receives full file text including unsaved changes, relative paths, language and cursor position as you edit. This stays on across restarts. Turn it off before editing secrets.') },
+            vs.l10n.t('Enable Cursor Tab in all trusted windows?'),
+            { modal: true, detail: vs.l10n.t('Cursor receives the full document including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position. This includes standalone files and untitled documents. Turn this off before editing secrets.') },
             vs.l10n.t('Enable')
         );
         if (!signal.aborted && choice === vs.l10n.t('Enable')) await setEnabled(true);
@@ -342,9 +358,6 @@ export function activate(context: vs.ExtensionContext) {
         const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor);
         if (reason) {
             trace?.finish(reason);
-            if (manual) void window.showInformationMessage(editorEnabled() && loginState === 'missing'
-                ? vs.l10n.t('Cursor Tab: Click "Not signed in" in the status bar to sign in.')
-                : vs.l10n.t('Cursor Tab: Enable suggestions and select a supported code file in the workspace.'));
             return;
         }
         clear(true, 'superseded');
@@ -366,7 +379,7 @@ export function activate(context: vs.ExtensionContext) {
             }
             let delivered = 0;
             const edits = await predict(connections, {
-                path: workspace.asRelativePath(doc.uri, false).replace(/\\/g, '/'),
+                path: documentPath(doc),
                 language: doc.languageId, text: doc.getText(), line: pos.line, column: pos.character,
                 offset: batch.anchor
             }, token, signal, trace, {
@@ -388,7 +401,6 @@ export function activate(context: vs.ExtensionContext) {
             showNext(batch);
             if (edits.length) trace?.finish(batch.first ?? 'stale');
             else trace?.empty();
-            if (!edits.length && manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: No edit suggested.'));
         } catch (error) {
             trace?.failure(signal, error instanceof TabDenied);
             if (active !== batch) return;
@@ -489,12 +501,15 @@ export function activate(context: vs.ExtensionContext) {
             }
         }
         clear(p?.kind === 'edit', 'document-changed');
-        if (!canPredict()) return;
+        const skip = documentSkipReason(event.document);
+        if (skip) {
+            log.begin('auto')?.finish(skip);
+            return;
+        }
         if (event.reason || event.contentChanges.length !== 1) {
             log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
             return;
         }
-        if (!folder(editor)) return;
         const wait = debounce = { editor, version: event.document.version, start: change.rangeOffset,
             end: change.rangeOffset + change.text.length, anchor: undefined as number | undefined };
         setContext('active', true);
@@ -582,25 +597,29 @@ export function activate(context: vs.ExtensionContext) {
     type RegisterInline = (selector: vs.DocumentSelector, provider: vs.InlineCompletionItemProvider,
         metadata: { groupId: string; displayName: string; excludes: string[] }) => vs.Disposable;
     let inline: vs.Disposable | undefined;
-    let excludedFolder: string | undefined;
+    let exclusionTarget: string | undefined;
 
     function refreshInline() {
-        const root = canPredict() && canUseInlineEdits && config().get('excludeCopilot', true)
-            ? folder(window.activeTextEditor) : undefined;
-        const key = root?.toString();
-        if (inline && key === excludedFolder) return;
+        const doc = window.activeTextEditor?.document;
+        const uri = doc && canUseInlineEdits && config().get('excludeCopilot', true) &&
+            !documentSkipReason(doc) ? doc.uri : undefined;
+        const root = uri && workspace.getWorkspaceFolder(uri)?.uri;
+        const key = root?.toString() ?? uri?.scheme;
+        if (inline && key === exclusionTarget) return;
         inline?.dispose();
-        excludedFolder = key;
-        if (root) {
+        exclusionTarget = key;
+        if (uri) {
             try {
                 const register = vs.languages.registerInlineCompletionItemProvider as RegisterInline;
-                inline = register({ scheme: root.scheme, pattern: new vs.RelativePattern(root, '**/*') },
+                const selector = root ? { scheme: root.scheme, pattern: new vs.RelativePattern(root, '**/*') }
+                    : { scheme: uri.scheme };
+                inline = register(selector,
                     inlineProvider, { groupId: 'issacy.cursor-tab', displayName: 'Cursor Tab',
                         excludes: ['completions', 'nes', 'github.copilot'] });
                 return;
             } catch {
                 canUseInlineEdits = false;
-                excludedFolder = undefined;
+                exclusionTarget = undefined;
                 void window.showWarningMessage(vs.l10n.t('Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.'));
             }
         }
@@ -613,7 +632,10 @@ export function activate(context: vs.ExtensionContext) {
         }),
         { dispose() { inline?.dispose(); } },
         workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('cursorTab.editor.enabled')) {
+            const patternsChanged = event.affectsConfiguration('cursorTab.editor.excludeGlobs');
+            if (patternsChanged) exclusions = readExclusions();
+            if (patternsChanged || event.affectsConfiguration('cursorTab.editor.maxFileChars') ||
+                event.affectsConfiguration('cursorTab.editor.enabled')) {
                 clear(true, 'settings-changed');
             } else if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
@@ -634,7 +656,8 @@ export function activate(context: vs.ExtensionContext) {
             void window.showInformationMessage(vs.l10n.t('Cursor Tab: Local session removed.'));
         }),
         commands.registerCommand('cursorTab.toggle', toggle),
-        commands.registerCommand('cursorTab.suggest', () => window.activeTextEditor && request(window.activeTextEditor, 'manual')),
+        commands.registerCommand('cursorTab.suggest', () => window.activeTextEditor
+            ? request(window.activeTextEditor, 'manual') : log.begin('manual')?.finish('inactive')),
         commands.registerCommand('cursorTab.accept', accept),
         commands.registerCommand('cursorTab.dismiss', () => clear(true, 'dismissed')),
         workspace.onDidChangeWorkspaceFolders(() => clear(true)),

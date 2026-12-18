@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.19",
+  "version": "0.2.20",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -81,6 +81,30 @@
           "scope": "application",
           "default": false,
           "markdownDescription": "%config.editor.enabled%"
+        },
+        "cursorTab.editor.excludeGlobs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/.env*",
+            "**/*.pem",
+            "**/*.key",
+            "**/*.cert",
+            "**/*.crt",
+            "**/.dev.vars",
+            "**/secrets.yml"
+          ],
+          "scope": "application",
+          "markdownDescription": "%config.editor.excludeGlobs%"
+        },
+        "cursorTab.editor.maxFileChars": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1000000,
+          "scope": "application",
+          "markdownDescription": "%config.editor.maxFileChars%"
         }
       }
     },
@@ -178,6 +202,7 @@
     "@vscode/vsce": "^3.6.0",
     "@xmldom/xmldom": "0.9.12",
     "esbuild": "^0.27.0",
+    "minimatch": "10.2.6",
     "svg2ttf": "6.1.0",
     "svgpath": "2.7.2",
     "typescript": "~5.9.3"

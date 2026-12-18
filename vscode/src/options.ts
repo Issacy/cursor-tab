@@ -12,7 +12,7 @@ function options(context: vs.ExtensionContext, log: Logging, issue?: string) {
         {
             label: vs.l10n.t('Editor suggestions'),
             description: state(config.get<boolean>('editor.enabled', false) === true, issue),
-            detail: vs.l10n.t('Applies to all trusted workspaces across restarts.'),
+            detail: vs.l10n.t('Applies to all trusted windows, including standalone files, across restarts.'),
             run: () => vs.commands.executeCommand('cursorTab.toggle')
         },
         {

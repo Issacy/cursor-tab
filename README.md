@@ -10,15 +10,15 @@ An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline comple
 
 ## Get started
 
-**What gets sent to Cursor?** Each editor request includes the **entire active file, including unsaved changes**, its relative path, language and cursor position. Editor suggestions are off by default. Enabling them covers all trusted workspaces, including remote and virtual ones. Turn them off before editing sensitive code.
+**What gets sent to Cursor?** Each editor request includes the **entire active file, including unsaved changes**, its file path, language and cursor position. Editor suggestions are off by default. Enabling them covers all trusted windows, including remote and virtual workspaces. Turn them off before editing sensitive code.
 
 1. Download [the VSIX from the latest release](https://github.com/Issacy/cursor-tab/releases/latest). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
-2. Open a code file in a trusted workspace. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
+2. Open a file or create a new document in a trusted window. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
 3. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
 4. If the status bar shows **Off**, click it and confirm to enable editor suggestions. If it already shows **On**, you can start typing.
 5. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 350 ms, or run **Cursor Tab: Request Suggestion**.
 
-The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Editor suggestions require a file inside a workspace folder.
+The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Standalone files and untitled documents work without a workspace folder. VS Code provides a workspace-relative path for project files and may return an absolute path for standalone files.
 
 **Remote workspaces**. Install the extension and sign in on your desktop only. The extension uses your local credentials and network to send requests to Cursor, including when editing remote files or using terminal suggestions in a remote window.
 
@@ -40,23 +40,23 @@ Run **Cursor Tab: Options** to toggle editor suggestions, terminal suggestions, 
 On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** later. With your consent the extension backs up the local VS Code installation's `product.json` in extension storage and adds its own entry for `inlineCompletionsAdditions` and `terminalCompletionProvider`. If Windows denies write access, a UAC prompt asks for permission to run Windows PowerShell just for this update. VS Code keeps its current permissions. You can cancel and retry later. After a successful update, choose **Quit VS Code** to close all windows, then launch VS Code again. Choose **Later** to keep working until your next full restart. An update may reset the grants. **Don't Ask Again** turns off `cursorTab.remindProposedApi`. On a read-only installation try launching with `code --enable-proposed-api=issacy.cursor-tab` after quitting. API availability varies by VS Code build.
 
 - **Native edit previews**. With `inlineCompletionsAdditions` and inline suggestions enabled, VS Code shows edits directly in the editor. Otherwise, hover over the edit to compare the original and proposed code. A popup opens when you jump to a long or multiline edit. Highlighting depends on the file language and theme.
-- **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions in the active project folder while editor suggestions are enabled. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
+- **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions while Cursor Tab is enabled for the active document. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
 - **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.
 
-Terminal requests send the current line **including arguments**, caret position and a synthetic shell filename/language. No terminal output, history or working directory is added. Only single-line insertions at the caret are offered. Lines starting with whitespace, lines over 512 UTF-16 units and common credential patterns are skipped. Filters can miss secrets. Turn off terminal suggestions before typing sensitive commands. Shell integration, network latency and model output affect availability.
+Terminal requests send the current line **including arguments**, caret position and a synthetic shell filename/language. No terminal output, history or working directory is added. Only single-line insertions at the caret are offered. **The command line is sent verbatim, including passwords and tokens.** Turn off terminal suggestions before typing sensitive commands. Shell integration, network latency and model output affect availability.
 
 ## Data and access
 
-No other files or edit history are attached. Files over 100,000 UTF-16 code units, plaintext, logs and several sensitive paths such as `.env`, `.ssh` and `*.key` are skipped. This filter cannot detect all secrets. Disable suggestions before opening sensitive code.
+No other files or edit history are attached. All editor languages are eligible. The user setting `cursorTab.editor.maxFileChars` defaults to 1,000,000 UTF-16 code units, including line endings. Longer documents are skipped. Set it to `0` to remove the limit. Highlighting settings and line count have no effect.
 
-VS Code Settings Sync can carry your suggestion preferences across devices. Your sign-in stays on this device. When editor suggestions are off, the status bar shows **Off** even when signed out. If suggestions are enabled but this device has no token, click **Not signed in** to sign in and use your saved preferences.
+The user setting `cursorTab.editor.excludeGlobs` defaults to `**/.env*`, `**/*.pem`, `**/*.key`, `**/*.cert`, `**/*.crt`, `**/.dev.vars` and `**/secrets.yml`. Your list replaces these patterns immediately. Set it to `[]` to disable file exclusions. Patterns match the path returned by VS Code. Files such as SSH private keys may fall outside the defaults.
 
 Browser approval is polled for up to three minutes. The extension keeps the access token in VS Code SecretStorage and never reads a Cursor profile. **Cursor Tab: Sign Out Locally** removes the local token and switches off editor suggestions. It does not revoke a browser session. There is no automatic token refresh. If access is denied, suggestions pause. Check your account's Tab access and sign in again if needed.
 
 ## Troubleshooting
 
 - **Command titles switch to English after an update.** On VS Code 1.151.0, restarting extensions after a VSIX upgrade can leave command titles in English. Run `Developer: Reload Window` from the Command Palette. You can also reload the window directly after installation.
-- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the file belongs to a trusted workspace folder. Request a suggestion manually. Try pausing other completion providers.
+- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the window is trusted. Turn on debug logging and request a suggestion. Skips appear only in the log. Look for `result=protected-file` for a matching exclusion pattern or `result=size` for a document over the limit. Try pausing other completion providers.
 
 ### Debug logging
 

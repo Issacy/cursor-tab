@@ -33,7 +33,7 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
 
     function available(terminal: vs.Terminal) {
         return workspace.isTrusted && !paused && enabled() && terminal === window.activeTerminal &&
-            !!terminal.shellIntegration && !terminal.exitStatus;
+            !terminal.exitStatus;
     }
 
     const provider: TerminalProvider = {
@@ -96,7 +96,6 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
         if (enabled()) {
             await config().update('terminal.enabled', false, vs.ConfigurationTarget.Global);
             refresh();
-            void window.showInformationMessage(vs.l10n.t('Cursor Tab: Terminal suggestions off.'));
             return;
         }
         if (!supported) return commands.executeCommand('cursorTab.enableProposedApi');
@@ -106,7 +105,7 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
         if (!signedIn) return commands.executeCommand('cursorTab.signIn');
         const answer = await window.showWarningMessage(vs.l10n.t('Enable Cursor Tab terminal suggestions?'), {
             modal: true,
-            detail: vs.l10n.t('In trusted windows, the current command line (including arguments) and caret position will be sent to Cursor. This stays enabled across restarts. Filters cannot detect all secrets. Turn off before entering credentials.')
+            detail: vs.l10n.t('In trusted windows, Cursor receives the current command line exactly as typed, including any passwords or tokens, and the caret position. Turn this off before entering credentials. This stays enabled across restarts.')
         }, vs.l10n.t('Enable'));
         if (signal.aborted || answer !== vs.l10n.t('Enable') || !workspace.isTrusted) return;
         await config().update('terminal.enabled', true, vs.ConfigurationTarget.Global);
@@ -116,8 +115,6 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
             if (suggest.get('enabled') === false) {
                 const open = await window.showInformationMessage(vs.l10n.t('Cursor Tab: Enable VS Code terminal suggestions to see results.'), vs.l10n.t('Open Settings'));
                 if (open) await commands.executeCommand('workbench.action.openSettings', 'terminal.integrated.suggest.enabled');
-            } else {
-                void window.showInformationMessage(vs.l10n.t('Cursor Tab: Terminal suggestions on. Press Ctrl+Space in an integrated shell.'));
             }
         }
     }

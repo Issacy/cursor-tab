@@ -24,13 +24,17 @@ test('consented install edit preserves other grants, backs up and refuses concur
   const map = JSON.parse(await fs.readFile(file,'utf8')).extensionEnabledApiProposals
   assert.deepEqual(map, {...existing, 'Issacy.cursor-tab':['inlineCompletionsAdditions','terminalCompletionProvider']})
 })
-test('shell input is single line, synthetic and filtered', () => {
+test('shell input is single line with a synthetic filename and verbatim arguments', () => {
   assert.deepEqual(snapshot('git log',7,'pwsh'),{
     path:'terminal.ps1',language:'powershell',text:'git log',line:0,column:7,offset:7
   })
-  for(const value of ['','  git log','foo\nbar','curl -H "Authorization: Bearer example"','echo $env:API_KEY',
-    'git push https://a:b@github.com/org','export X=1','docker login','echo ghp_abcdefghijk','curl -u user:pass','mysql -pabc123','redis-cli -a example','curl -utest:abc','curl --url https://test?key=abc','a'.repeat(513)]) {
+  for(const value of ['','   ','foo\nbar','foo\rbar','foo\x1bbar']) {
     assert.equal(snapshot(value,value.length,'bash'),undefined,value)
+  }
+  for(const value of ['  git log','sudo apt up','export X=1','docker login','git push -u origin main','rg token | head',
+    'curl -H "Authorization: Bearer example"','export API_KEY=example','curl -u user:pass','echo $env:API_KEY',
+    'docker run -p 8080:80 nginx','a'.repeat(513)]) {
+    assert.equal(snapshot(value,value.length,'bash')?.text,value)
   }
   assert.equal(snapshot('git log',8,'bash'),undefined)
 })
@@ -39,9 +43,13 @@ test('terminal suggestions preserve surrounding input and never insert control c
   const item = suggestion(line,[{start:6,end:6,text:'g --oneline'}])
   assert.deepEqual(item.replacementRange,[4,6])
   assert.equal(item.label,'log --oneline')
+  assert.equal(suggestion(line,[{start:6,end:6,text:'g | head'}]).label,'log | head')
+  for (const text of ['g && echo foo','g; exit','g > $HOME/out','g || echo $(pwd)']) {
+    assert.equal(suggestion(line,[{start:6,end:6,text}]).label,'lo'+text)
+  }
   const middle = snapshot('git lo --all',6,'bash')
   assert.equal(suggestion(middle,[{start:6,end:6,text:'g'}]).label,'log')
-  for (const text of ['g\nexit','g\r','g\x1b[3~','g && echo foo','g\u202e','g; exit','g\t']) {
+  for (const text of ['g\nexit','g\r','g\x1b[3~','g\u202e','g\t']) {
     assert.equal(suggestion(line,[{start:6,end:6,text}]),undefined)
   }
   assert.equal(suggestion(line,[{start:0,end:6,text:'rm'}]),undefined)

@@ -3,8 +3,8 @@
   "displayName": "Cursor Tab for VS Code (Unofficial)",
   "description": "Unofficial Cursor Tab integration for VS Code. Experimental inline completions and next edit suggestions.",
   "terminal.description": "Suggest shell command continuations using Cursor Tab.",
-  "config.excludeCopilot": "**Exclude Copilot suggestions** Exclude Copilot completions and next edits in the enabled folder while Cursor Tab is on. Requires the inlineCompletionsAdditions proposed API.",
-  "config.terminal.enabled": "**Terminal suggestions** Send the current shell command line and arguments to Cursor for suggestions in trusted windows. Disable before entering secrets. Requires terminalCompletionProvider.",
+  "config.excludeCopilot": "**Exclude Copilot suggestions** Exclude Copilot completions and next edits while Cursor Tab is on. Requires the inlineCompletionsAdditions proposed API.",
+  "config.terminal.enabled": "**Terminal suggestions** Send the current command line verbatim to Cursor in trusted windows, including passwords or tokens in arguments. Disable before entering credentials. Requires terminalCompletionProvider.",
   "config.remindProposedApi": "**Proposed API reminders** Prompt at startup if optional VS Code proposed APIs are missing.",
   "command.enableProposedApi": "Enable Proposed API",
   "command.toggleTerminal": "Toggle Terminal Suggestions",
@@ -15,7 +15,9 @@
   "command.accept": "Go to or Accept Next Edit",
   "command.dismiss": "Dismiss Suggestion",
   "command.options": "Options",
-  "config.editor.enabled": "**Global editor suggestions** Enable for all trusted workspaces across restarts. Cursor receives file contents including unsaved changes, relative paths, language and cursor position as you type. Turn off before editing secrets.",
+  "config.editor.enabled": "**Global editor suggestions** Enable in all trusted windows, including standalone and untitled files. Each request sends the full text including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position to Cursor. Disable before editing secrets.",
   "command.showLog": "Show Debug Log",
-  "command.toggleLog": "Toggle Debug Logging"
+  "command.toggleLog": "Toggle Debug Logging",
+  "config.editor.excludeGlobs": "**Excluded files** Glob patterns for VS Code paths. Use `**/` to match in any directory. Set to an empty list to allow all files.",
+  "config.editor.maxFileChars": "**Maximum file length** Skip files longer than this many UTF-16 code units. Set to 0 for no limit. Editor requests include the entire file."
 }

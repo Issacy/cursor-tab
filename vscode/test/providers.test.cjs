@@ -32,7 +32,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
         state.output=[]
         return {appendLine:line=>state.output.push(line),show(){state.shown=true},dispose(){}}
       },
-      activeTerminal:terminal,activeTextEditor:{document:{uri:{scheme:'file'}}},
+      activeTerminal:terminal,activeTextEditor:{document:{uri:{scheme:'file'},lineCount:1,lineAt:()=>({range:{end:{line:0,character:0}}}),offsetAt:()=>0}},
       showWarningMessage:async()=> 'Enable',showInformationMessage(){},showErrorMessage(){},
       createTextEditorDecorationType:event,createStatusBarItem:()=> (state.status={show(){}}),
       onDidChangeActiveTerminal:event,onDidCloseTerminal:event,
@@ -53,7 +53,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
       onDidChangeWorkspaceFolders:event,onDidChangeTextDocument:fn=>{state.change=fn;return event()},
       onDidChangeConfiguration:fn=>{events.on('config',fn);return {dispose:()=>events.off('config',fn)}},
       getConfiguration:()=>({
-        get:(key,fallback)=>config[key]??fallback,
+        get:(key,fallback)=>config[key]??require('../package.json').contributes.configuration.properties['cursorTab.'+key]?.default??fallback,
         update:async (key,value)=>{config[key]=value; events.emit('config',{affectsConfiguration:k=>k==='cursorTab.'+key})}
       })
     },
@@ -122,7 +122,7 @@ test('native terminal is independent and cancels on replacement and toggle off',
   const s=await session(['terminalCompletionProvider'])
   assert.equal(s.provider,undefined)
   await s.command('toggleTerminal')
-  assert.deepEqual(await s.request('echo $env:API_KEY'),[])
+  assert.deepEqual(await s.request('git lo\nnext'),[])
   const old=s.request('git st')
   const result=await s.request('git lo')
   assert.deepEqual(await old,[])
@@ -314,7 +314,7 @@ function shellEditor(s) {
   }
   const pos={line:1,character:0,isEqual:other=>other===pos}
   s.vscode.window.activeTextEditor={document:doc,selections:[{}],selection:{active:pos,isEmpty:true},setDecorations(){}}
-  s.vscode.workspace.asRelativePath=()=> 'private/path.sh'
+  s.vscode.workspace.asRelativePath=uri=>!s.vscode.workspace.getWorkspaceFolder(uri)?uri.path:uri.path.replace(/^\/(repo\/)?/,'')
   return doc
 }
 
@@ -348,17 +348,119 @@ for (const [scheme,remoteName] of [['vscode-remote','ssh-remote'],['customfs',un
     const pos=s.vscode.window.activeTextEditor.selection.active
     assert.ok(s.inline.provideInlineCompletionItems(doc,pos)[0])
     await s.command('dismiss')
-    doc.uri.path='/repo/.ssh/id_rsa'
+    doc.uri.path='/repo/keys/private.key'
     await s.command('suggest')
+    assert.equal(s.sent.length,1)
     doc.uri.path='/repo/file.sh'
     s.vscode.workspace.getWorkspaceFolder=()=>undefined
     await s.command('suggest')
-    assert.equal(s.sent.length,1)
+    assert.equal(s.sent.length,2)
+    assert.equal(s.sent[1].relativeWorkspacePath,'/repo/file.sh')
   })
 }
 
+test('loose and untitled buffers keep the VS Code path and support all languages',async()=>{
+  for(const [scheme,path,languageId] of [['file','/private/login.txt','plaintext'],['untitled','Untitled-1','log'],['vscode-remote','/home/user/app.cfg','dotenv']]){
+    const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+    const doc=shellEditor(s)
+    doc.uri={scheme,path,authority:'private-host'}
+    doc.languageId=languageId
+    s.vscode.workspace.getWorkspaceFolder=()=>undefined
+    s.vscode.workspace.asRelativePath=(uri,includeRoot)=>{assert.equal(includeRoot,false);return uri.path}
+    await s.command('suggest')
+    assert.equal(s.sent[0]?.relativeWorkspacePath,path)
+    assert.equal(s.sent[0].languageId,languageId)
+    assert.ok(s.metadata.excludes.includes('github.copilot'))
+  }
+})
+
+test('loose edits debounce normally and changing exclusions cancels work',async()=>{
+  const s=await session([],undefined,{}, {'editor.enabled':true})
+  const doc=shellEditor(s)
+  s.vscode.workspace.getWorkspaceFolder=()=>undefined
+  s.deferred=true
+  s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  await wait(420)
+  assert.equal(s.sent.length,1)
+  await s.vscode.workspace.getConfiguration().update('editor.excludeGlobs',['**/*.sh'])
+  assert.equal(s.signal.aborted,true)
+})
+
+test('file glob overrides replace defaults with debug-only feedback and allow files beyond 100k',async()=>{
+  const s=await session([],undefined,{}, {'editor.enabled':true})
+  const doc=shellEditor(s)
+  const update=s.vscode.workspace.getConfiguration().update
+  s.vscode.window.showInformationMessage=()=>assert.fail('unexpected notification')
+  doc.uri.path='/private/.env'
+  await s.command('suggest')
+  assert.equal(s.output,undefined)
+  await s.command('toggleLog')
+  s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+  assert.match(s.output.at(-1),/auto result=protected-file .*editor.excludeGlobs/)
+  s.frames=[[2,{}]]
+  for(const name of ['.env.local','a.pem','x/y.key','a.cert','a.crt','.dev.vars','secrets.yml']){
+    doc.uri.path='/'+name
+    await s.command('suggest')
+    assert.match(s.output.at(-1),/manual result=protected-file .*editor.excludeGlobs/)
+  }
+  assert.equal(s.sent.length,0)
+  await update('editor.excludeGlobs',[])
+  await s.command('suggest')
+  assert.equal(s.sent.length,1)
+  await update('editor.excludeGlobs',['private/**'])
+  doc.uri.path='/private/login.txt'
+  await s.command('suggest')
+  assert.equal(s.sent.length,1)
+  doc.uri.path='/src/credentials'
+  doc.getText=()=> 'a'.repeat(100001)
+  await s.command('suggest')
+  assert.equal(s.sent.length,2)
+  assert.equal(s.sent.at(-1).contents.length,100001)
+  assert.doesNotMatch(s.output.join(' '),/private|secrets.yml|credentials|secret_source/)
+})
+
+test('editor file length uses one inclusive configurable limit and never arms Esc on skip',async()=>{
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,largeFileOptimizations:false})
+  const doc=shellEditor(s)
+  const end={line:0,character:0}
+  let length=0,armed=false
+  s.vscode.commands.executeCommand=(cmd,key,value)=>{if(key==='cursorTab.active')armed=value}
+  doc.lineAt=index=>{assert.equal(index,doc.lineCount-1);return {range:{end}}}
+  doc.offsetAt=pos=>pos===end?length:16
+  const read=doc.getText
+  s.frames=[[2,{}]]
+  s.vscode.window.showInformationMessage=()=>assert.fail('unexpected notification')
+  await s.command('toggleLog')
+  for(const [limit,units,skip] of [[undefined,1000000,false],[undefined,1000001,true],[0,2000000,false],[16,16,false],[16,17,true]]){
+    doc.lineCount=units>300001?300001:2
+    length=units
+    doc.version++
+    doc.getText=skip?()=>assert.fail('read oversized text'):read
+    if(limit!==undefined)await s.vscode.workspace.getConfiguration().update('editor.maxFileChars',limit)
+    s.change({document:doc,contentChanges:[{rangeOffset:15,rangeLength:0,text:'\n'}]})
+    assert.equal(armed,!skip)
+    assert.equal(!!s.metadata,!skip)
+    if(skip)assert.match(s.output.at(-1),/auto result=size .*editor.maxFileChars/)
+    const before=s.sent.length
+    await s.command('suggest')
+    assert.equal(s.sent.length,before+(skip?0:1))
+    if(skip)assert.match(s.output.at(-1),/manual result=size .*editor.maxFileChars/)
+  }
+})
+
+test('opted-in terminal sends arguments unchanged without credential scanning',async()=>{
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {'terminal.enabled':true})
+  s.terminal.state.shell='nu'
+  s.terminal.shellIntegration=undefined
+  const line='export API_KEY=fake'
+  await s.request(line)
+  assert.equal(s.sent.length,1)
+  assert.equal(s.sent[0]?.contents,line)
+})
+
 test('trusted remote terminal can complete independently using local sign-in',async()=>{
   const s=await session(['terminalCompletionProvider'],undefined,{}, {},{remoteName:'custom-remote'})
+  s.vscode.window.showInformationMessage=()=>assert.fail('unexpected toast')
   await s.command('toggleTerminal')
   assert.ok(s.provider)
   assert.equal((await s.request('git lo'))[0].label,'log --all')
@@ -539,7 +641,8 @@ test('editor enablement survives reload, covers multiple roots and honors scope 
   doc.uri.path='/private/path.sh'
   s.vscode.workspace.getWorkspaceFolder=()=>undefined
   await s.command('suggest')
-  assert.equal(s.sent.length,2)
+  assert.equal(s.sent.length,3)
+  assert.equal(s.sent[2].relativeWorkspacePath,'/private/path.sh')
   await s.command('signOut')
   assert.equal(s.config['editor.enabled'],false)
   assert.match(s.status.text,/Off/)
@@ -587,12 +690,12 @@ test('terminal logging omits sensitive input and identifies filtered output',asy
   const s=await session(['terminalCompletionProvider'],undefined,{}, {verbose:true})
   await s.command('toggleLog')
   await s.command('toggleTerminal')
-  await s.request('echo $env:API_KEY')
-  assert.match(s.output.at(-1),/terminal result=terminal-input/)
-  s.frames=[[0,{text:'; secret_output'}],[2,{}]]
+  await s.request('export API_KEY=test-value')
+  assert.equal(s.sent[0]?.contents,'export API_KEY=test-value')
+  s.frames=[[0,{text:'\nsecret_output'}],[2,{}]]
   await s.request('git lo')
   assert.match(s.output.at(-1),/terminal result=terminal-filtered/)
-  assert.doesNotMatch(s.output.join(' '),/API_KEY|secret|git lo|fake/)
+  assert.doesNotMatch(s.output.join(' '),/API_KEY|test-value|secret|git lo|fake/)
 })
 
 test('invalid config values cannot opt in to editor, terminal or logging', async()=>{

@@ -2,22 +2,22 @@ import type { Logging } from './logging';
 import * as vs from 'vscode';
 import { hasApi } from './proposals';
 
-function options(context: vs.ExtensionContext, log: Logging) {
+function options(context: vs.ExtensionContext, log: Logging, issue?: string) {
     const config = vs.workspace.getConfiguration('cursorTab');
-    const state = (enabled: boolean) => enabled ? vs.l10n.t('On') : vs.l10n.t('Off');
+    const state = (enabled: boolean, reason?: string) => enabled ? reason ?? vs.l10n.t('On') : vs.l10n.t('Off');
     const terminal = config.get<boolean>('terminal.enabled', false) === true;
     const exclude = config.get<boolean>('excludeCopilot', true);
     const remind = config.get<boolean>('remindProposedApi', true);
     return [
         {
             label: vs.l10n.t('Editor suggestions'),
-            description: state(config.get<boolean>('editor.enabled', false) === true),
+            description: state(config.get<boolean>('editor.enabled', false) === true, issue),
             detail: vs.l10n.t('Applies to all trusted local projects across restarts.'),
             run: () => vs.commands.executeCommand('cursorTab.toggle')
         },
         {
             label: vs.l10n.t('Terminal suggestions'),
-            description: state(terminal),
+            description: state(terminal, issue),
             detail: hasApi(context, 'terminalCompletionProvider')
                 ? vs.l10n.t('Send the current command line to Cursor in trusted local windows.')
                 : vs.l10n.t('Requires authorization for {0}.', 'terminalCompletionProvider'),
@@ -46,27 +46,30 @@ function options(context: vs.ExtensionContext, log: Logging) {
     ];
 }
 
-export function showOptions(context: vs.ExtensionContext, log: Logging) {
+export function showOptions(context: vs.ExtensionContext, log: Logging, loginIssue: () => string | undefined,
+    onLoginChanged: vs.Event<void>) {
     const picker = vs.window.createQuickPick<ReturnType<typeof options>[number]>();
     picker.title = vs.l10n.t('Cursor Tab Options');
     picker.placeholder = vs.l10n.t('Select an option to toggle it');
     picker.matchOnDetail = true;
     picker.ignoreFocusOut = true;
-    picker.items = options(context, log);
+    picker.items = options(context, log, loginIssue());
     let closed = false;
 
     function refresh() {
         if (closed) return;
         const index = picker.items.indexOf(picker.activeItems[0]);
-        picker.items = options(context, log);
+        picker.items = options(context, log, loginIssue());
         if (index >= 0) picker.activeItems = [picker.items[index]];
     }
 
     const changes = vs.workspace.onDidChangeConfiguration(event => {
         if (!picker.busy && event.affectsConfiguration('cursorTab')) refresh();
     });
+    const login = onLoginChanged(() => { if (!picker.busy) refresh(); });
     picker.onDidHide(() => {
         closed = true;
+        login.dispose();
         changes.dispose();
         picker.dispose();
     });

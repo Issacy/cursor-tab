@@ -53,33 +53,84 @@ export function activate(context: vs.ExtensionContext) {
     const config = () => workspace.getConfiguration('cursorTab');
     let session = new AbortController();
     const editorEnabled = () => !session.signal.aborted && config().get<boolean>('editor.enabled', false) === true;
+    const canPredict = () => editorEnabled() && loginState === 'ready';
     const setEnabled = (value: boolean) => config().update('editor.enabled', value, vs.ConfigurationTarget.Global);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let debounce: Debounce | undefined;
     let active: Batch | undefined;
     let signingIn: AbortController | undefined;
     let pending: Pending | undefined;
-    let blocked = false;
+    let loginState: 'checking' | 'missing' | 'ready' | 'unavailable' | 'denied' = 'checking';
+    let loginRevision = 0;
+    const loginChanged = new vs.EventEmitter<void>();
     registerProposals(context);
     const connections = new Connections();
     context.subscriptions.push(connections);
-    const terminal = registerTerminal(context, secret, accessDenied, log, () => session.signal, connections);
+    const terminal = registerTerminal(context, readToken, accessDenied, log, () => session.signal, connections);
+
+    function loginIssue() {
+        if (loginState === 'checking') return vs.l10n.t('Checking sign-in…');
+        if (loginState === 'missing') return vs.l10n.t('Not signed in');
+        if (loginState === 'unavailable') return vs.l10n.t('Sign-in unavailable');
+        if (loginState === 'denied') return vs.l10n.t('Access denied');
+    }
+
+    function setLogin(state: typeof loginState) {
+        const wasReady = loginState === 'ready';
+        loginRevision++;
+        loginState = state;
+        if (wasReady) {
+            // Invalidate any confirmation dialog opened for the previous account.
+            if (!session.signal.aborted) {
+                session.abort();
+                session = new AbortController();
+            }
+            terminal.pause();
+            connections.reset();
+            clear(true, 'credentials-changed');
+        } else {
+            refreshInline();
+            update();
+        }
+        if (state === 'ready') terminal.resume();
+        loginChanged.fire();
+    }
+
+    // Cache only availability. A later login or logout supersedes any pending read.
+    async function readToken() {
+        if (loginState === 'denied') return;
+        const revision = loginRevision;
+        let token: string | undefined;
+        try {
+            token = await context.secrets.get(secret);
+        } catch {
+            if (revision === loginRevision) setLogin('unavailable');
+            return;
+        }
+        if (revision !== loginRevision || session.signal.aborted) return;
+        if (!token || loginState !== 'ready') setLogin(token ? 'ready' : 'missing');
+        return token;
+    }
+
+    async function checkLogin() {
+        setLogin('checking');
+        await readToken();
+    }
 
     function accessDenied() {
-        terminal.pause();
-        connections.reset();
-        blocked = true;
-        clear(true);
+        setLogin('denied');
         void window.showErrorMessage(vs.l10n.t('Cursor Tab: Session expired or Tab access denied. Suggestions paused. Sign in again or check account access.'));
     }
 
     function update(message?: string) {
-        message ??= blocked ? vs.l10n.t('Access denied')
-            : editorEnabled() && !vs.env.remoteName ? vs.l10n.t('On') : vs.l10n.t('Off');
+        const enabled = editorEnabled() && !vs.env.remoteName;
+        const needsLogin = enabled && loginState === 'missing';
+        message = enabled ? loginIssue() ?? message ?? vs.l10n.t('On') : vs.l10n.t('Off');
         status.text = '$(cursor-tab-mark) ' + message;
         status.accessibilityInformation = { label: 'Cursor Tab, ' + message };
-        status.tooltip = 'Cursor Tab · ' + vs.l10n.t('Toggle editor suggestions for all trusted local projects');
-        status.command = 'cursorTab.toggle';
+        status.tooltip = 'Cursor Tab · ' + (needsLogin ? vs.l10n.t('Sign in via browser')
+            : vs.l10n.t('Toggle editor suggestions for all trusted local projects'));
+        status.command = needsLogin ? 'cursorTab.signIn' : 'cursorTab.toggle';
         status.show();
     }
 
@@ -135,7 +186,7 @@ export function activate(context: vs.ExtensionContext) {
 
     function skipReason(editor: vs.TextEditor) {
         const doc = editor.document;
-        if (!editorEnabled() || blocked) return 'disabled';
+        if (!canPredict()) return 'disabled';
         if (!folder(editor)) return 'outside-project';
         if (doc.isClosed) return 'inactive';
         if (editor.selections.length !== 1 || !editor.selection.isEmpty) return 'selection';
@@ -164,10 +215,7 @@ export function activate(context: vs.ExtensionContext) {
                     await context.secrets.store(secret, token);
                     if (controller.signal.aborted) await context.secrets.delete(secret);
                     if (!controller.signal.aborted) {
-                        connections.reset();
-                        terminal.resume();
-                        blocked = false;
-                        clear();
+                        setLogin('ready');
                         void window.showInformationMessage(vs.l10n.t('Cursor Tab: Signed in.'));
                     }
                 } finally { listener.dispose(); }
@@ -187,7 +235,7 @@ export function activate(context: vs.ExtensionContext) {
         if (!workspace.isTrusted || vs.env.remoteName) {
             return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted local window first.'));
         }
-        const signedIn = !!await context.secrets.get(secret);
+        const signedIn = !!await readToken();
         if (signal.aborted) return;
         if (!signedIn) return signIn();
         const choice = await window.showWarningMessage(
@@ -294,7 +342,9 @@ export function activate(context: vs.ExtensionContext) {
         const reason = editor !== window.activeTextEditor ? 'inactive' : skipReason(editor);
         if (reason) {
             trace?.finish(reason);
-            if (manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: Enable suggestions and select a supported local code file.'));
+            if (manual) void window.showInformationMessage(editorEnabled() && loginState === 'missing'
+                ? vs.l10n.t('Cursor Tab: Click "Not signed in" in the status bar to sign in.')
+                : vs.l10n.t('Cursor Tab: Enable suggestions and select a supported local code file.'));
             return;
         }
         clear(true, 'superseded');
@@ -307,9 +357,8 @@ export function activate(context: vs.ExtensionContext) {
         active = batch;
         update(vs.l10n.t('Predicting…'));
         try {
-            const token = await context.secrets.get(secret);
-            if (active !== batch) return trace?.failure(signal, false);
-            if (!token) throw new TabDenied();
+            const token = await readToken();
+            if (!token || active !== batch) return trace?.failure(signal, false);
             if (doc.version !== version || editor !== window.activeTextEditor ||
                 !editor.selection.active.isEqual(pos) || !eligible(editor)) {
                 trace?.finish('stale');
@@ -440,7 +489,7 @@ export function activate(context: vs.ExtensionContext) {
             }
         }
         clear(p?.kind === 'edit', 'document-changed');
-        if (!editorEnabled() || blocked) return;
+        if (!canPredict()) return;
         if (event.reason || event.contentChanges.length !== 1) {
             log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
             return;
@@ -536,7 +585,7 @@ export function activate(context: vs.ExtensionContext) {
     let excludedFolder: string | undefined;
 
     function refreshInline() {
-        const root = editorEnabled() && !blocked && canUseInlineEdits && config().get('excludeCopilot', true)
+        const root = canPredict() && canUseInlineEdits && config().get('excludeCopilot', true)
             ? folder(window.activeTextEditor) : undefined;
         if (inline && root === excludedFolder) return;
         inline?.dispose();
@@ -557,16 +606,17 @@ export function activate(context: vs.ExtensionContext) {
         inline = vs.languages.registerInlineCompletionItemProvider({ scheme: 'file' }, inlineProvider);
     }
 
-    refreshInline();
-    context.subscriptions.push(status,
+    context.subscriptions.push(status, loginChanged,
+        context.secrets.onDidChange(event => {
+            if (event.key === secret && !session.signal.aborted) void checkLogin();
+        }),
         { dispose() { inline?.dispose(); } },
         workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('cursorTab.editor.enabled')) {
-                if (!editorEnabled()) blocked = false;
                 clear(true, 'settings-changed');
             } else if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
-        commands.registerCommand('cursorTab.options', () => showOptions(context, log)),
+        commands.registerCommand('cursorTab.options', () => showOptions(context, log, loginIssue, loginChanged.event)),
         commands.registerCommand('cursorTab.signIn', signIn),
         commands.registerCommand('cursorTab.signOut', async () => {
             if (session.signal.aborted) return;
@@ -577,8 +627,8 @@ export function activate(context: vs.ExtensionContext) {
             clear(true, 'sign-out');
             const results = await Promise.allSettled([setEnabled(false), context.secrets.delete(secret)]);
             session = new AbortController();
-            blocked = editorEnabled();
-            clear(true);
+            if (results[1].status === 'fulfilled') setLogin('missing');
+            else await checkLogin();
             for (const result of results) if (result.status === 'rejected') throw result.reason;
             void window.showInformationMessage(vs.l10n.t('Cursor Tab: Local session removed.'));
         }),
@@ -590,7 +640,7 @@ export function activate(context: vs.ExtensionContext) {
         workspace.onDidChangeTextDocument(changed),
         window.onDidChangeActiveTextEditor(() => clear(false, 'editor-changed')),
         window.onDidChangeTextEditorSelection(selectionChanged),
-        { dispose() { clearTimeout(timer); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
+        { dispose() { loginRevision++; session.abort(); clearTimeout(timer); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
     );
-    update();
+    return checkLogin();
 }

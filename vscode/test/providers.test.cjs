@@ -6,13 +6,20 @@ const {Readable} = require('node:stream')
 const {setTimeout: wait} = require('node:timers/promises')
 const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 
-function session(grants, root, messages = {}, initial = {}, host = {}) {
+async function session(grants, root, messages = {}, initial = {}, host = {}) {
   const config = {remindProposedApi:false,...initial}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
   const state = {connections:[],commands:{},sent:[],config,terminal}
   const event = () => ({dispose(){}})
   const events = new EventEmitter()
   const vscode = {
+    ProgressLocation:{Notification:1},
+    EventEmitter:class {
+      bus=new EventEmitter()
+      event=fn=>{this.bus.on('change',fn);return {dispose:()=>this.bus.off('change',fn)}}
+      fire(value){this.bus.emit('change',value)}
+      dispose(){this.bus.removeAllListeners()}
+    },
     MarkdownString:class {appendText(){} appendCodeblock(){}},
     InlineCompletionItem:class {constructor(text,range){this.insertText=text;this.range=range}}, Range:class {constructor(start,end){this.start=start;this.end=end}},
     l10n:{t:(key,...args)=>(messages[key]??key).replace(/\{(\d+)\}/g,(_,n)=>args[n])},
@@ -78,11 +85,15 @@ function session(grants, root, messages = {}, initial = {}, host = {}) {
   }}
   const mod={exports:{}}
   const load=name=>host[name]??(name==='vscode'?vscode:name==='node:http2'?http:require(name))
-  new Function('module','exports','require','process',body)(mod,mod.exports,load,host.process??process)
+  new Function('module','exports','require','process','fetch',body)(mod,mod.exports,load,host.process??process,host.fetch)
   state.vscode=vscode
-  let credential='fake'
-  mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
-    secrets:{get:async()=>credential,delete:async()=>{credential=undefined}}})
+  let credential=host.signedOut?undefined:'fake'
+  const changes=new vscode.EventEmitter()
+  state.setCredential=value=>{credential=value;changes.fire({key:'cursorTab.accessToken'})}
+  state.secrets={get:async()=>credential,onDidChange:changes.event,
+    store:async(_,value)=>state.setCredential(value),delete:async()=>state.setCredential(undefined)}
+  await mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:[],extension:{packageJSON:{enabledApiProposals:grants}},
+    secrets:state.secrets})
   state.command = key=>state.commands['cursorTab.'+key]()
   state.request = line=>state.provider.provideTerminalCompletions(terminal,
     {commandLine:line,cursorIndex:line.length},{isCancellationRequested:false,onCancellationRequested:event})
@@ -90,13 +101,13 @@ function session(grants, root, messages = {}, initial = {}, host = {}) {
 }
 
 test('no proposals keeps standard editor registration and no terminal',async()=>{
-  const s=session([])
+  const s=await session([])
   await s.command('toggle')
   assert.equal(s.metadata,undefined)
   assert.equal(s.provider,undefined)
 })
 test('Copilot exclusion follows the editor session and releases on sign out',async()=>{
-  const s=session(['inlineCompletionsAdditions'])
+  const s=await session(['inlineCompletionsAdditions'])
   assert.equal(s.metadata,undefined)
   await s.command('toggle')
   assert.deepEqual(s.metadata.excludes,['completions','nes','github.copilot'])
@@ -107,7 +118,7 @@ test('Copilot exclusion follows the editor session and releases on sign out',asy
   assert.equal(s.metadata,undefined)
 })
 test('native terminal is independent and cancels on replacement and toggle off',async()=>{
-  const s=session(['terminalCompletionProvider'])
+  const s=await session(['terminalCompletionProvider'])
   assert.equal(s.provider,undefined)
   await s.command('toggleTerminal')
   assert.deepEqual(await s.request('echo $env:API_KEY'),[])
@@ -131,7 +142,7 @@ test('restart dialog appears after verified grants and quits only with explicit 
   t.after(() => fs.rm(root,{recursive:true,force:true}))
   const file = join(root,'product.json')
   await fs.writeFile(file,JSON.stringify({nameShort:'Code',applicationName:'code'}))
-  const s=session([],root)
+  const s=await session([],root)
   const {window,commands}=s.vscode
   const dialogs=[],executed=[]
   let choice='Later'
@@ -162,7 +173,7 @@ test('restart dialog appears after verified grants and quits only with explicit 
   commands.executeCommand=async()=>{throw Error('quit unavailable')}
   await s.command('enableProposedApi')
   assert.match(dialogs.at(-1).title,/manually/)
-  const ready=session(['inlineCompletionsAdditions','terminalCompletionProvider'],root)
+  const ready=await session(['inlineCompletionsAdditions','terminalCompletionProvider'],root)
   ready.vscode.window.showInformationMessage=window.showInformationMessage
   await ready.command('enableProposedApi')
   assert.equal(dialogs.at(-1).options,undefined)
@@ -196,7 +207,7 @@ test('Chinese dialogs preserve grant, defer, opt out, and editor and terminal co
   const file=join(root,'product.json')
   const initial=JSON.stringify({nameShort:'Code',applicationName:'code'})
   await fs.writeFile(file,initial)
-  const s=session([],root,zh)
+  const s=await session([],root,zh)
   const ui=s.vscode.window
   const events=[]
   let answer='不再提示'
@@ -214,7 +225,7 @@ test('Chinese dialogs preserve grant, defer, opt out, and editor and terminal co
   assert.match(s.status.text,/已关闭/)
   await s.command('toggle')
   assert.match(s.status.text,/已开启/)
-  const shell=session(['terminalCompletionProvider'],root,zh)
+  const shell=await session(['terminalCompletionProvider'],root,zh)
   shell.vscode.window.showWarningMessage=ui.showWarningMessage
   await shell.command('toggleTerminal')
   assert.match(events.at(-1)[1].detail,/命令行/)
@@ -223,7 +234,7 @@ test('Chinese dialogs preserve grant, defer, opt out, and editor and terminal co
 
 for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' preserve consent and reflect changes',async()=>{
   const zh=chinese?require('../l10n/bundle.l10n.zh-cn.json'):{}
-  const s=session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,zh)
+  const s=await session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,zh)
   const ui=s.vscode.window
   const off=chinese?'已关闭':'Off',on=chinese?'已开启':'On'
   const labels=chinese?['编辑器补全','终端补全','排除 Copilot 补全','实验性 API 授权提醒','调试日志']:
@@ -278,7 +289,7 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
 
 test('status bar uses the custom mark and keeps the extension name accessible',async()=>{
   const manifest=require('../package.json')
-  const s=session([])
+  const s=await session([])
   assert.equal(s.status.text,'$(cursor-tab-mark) Off')
   assert.equal(s.status.command,'cursorTab.toggle')
   assert.match(s.status.accessibilityInformation.label,/Cursor Tab.*Off/)
@@ -306,15 +317,153 @@ function shellEditor(s) {
   return doc
 }
 
+for (const chinese of [false,true]) test('synced switches respect local sign-in and Off priority '+(chinese?'zh-cn':'en'),async()=>{
+  const s=await session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,
+    chinese?require('../l10n/bundle.l10n.zh-cn.json'):{},
+    {'editor.enabled':true,'terminal.enabled':true},{signedOut:true})
+  const label=chinese?'未登录':'Not signed in'
+  const expectStatus=value=>assert.equal(s.status.text,'$(cursor-tab-mark) '+value)
+  const off=chinese?'已关闭':'Off'
+  shellEditor(s)
+  expectStatus(label)
+  assert.equal(s.status.command,'cursorTab.signIn')
+  assert.ok(s.status.accessibilityInformation.label.includes(label))
+  assert.equal(s.metadata,undefined)
+  assert.equal(s.provider,undefined)
+  await s.command('suggest')
+  assert.equal(s.connections.length,0)
+  expectStatus(label)
+  const picker={activeItems:[],onDidAccept(){},onDidHide(fn){this.hide=fn},dispose(){},show(){}}
+  s.vscode.window.createQuickPick=()=>picker
+  await s.command('options')
+  assert.deepEqual(picker.items.slice(0,2).map(i=>i.description),[label,label])
+  await s.command('toggle')
+  expectStatus(off)
+  assert.equal(s.status.command,'cursorTab.toggle')
+  await s.vscode.workspace.getConfiguration().update('editor.enabled',true)
+  expectStatus(label)
+  s.setCredential('other window')
+  await tick()
+  expectStatus(chinese?'已开启':'On')
+  assert.ok(s.metadata)
+  assert.ok(s.provider)
+  assert.equal(picker.items[0].description,chinese?'已开启':'On')
+  s.setCredential(undefined)
+  await tick()
+  expectStatus(label)
+  assert.equal(s.config['editor.enabled'],true)
+  assert.equal(s.metadata,undefined)
+  assert.equal(s.provider,undefined)
+  picker.hide()
+  await s.command('signOut')
+  expectStatus(off)
+})
+
+test('clicking Not signed in signs in with the existing switch and logs out to Off',async()=>{
+  const s=await session([],undefined,{}, {'editor.enabled':true},{
+    signedOut:true,'node:timers/promises':{setTimeout:async()=>{}},
+    fetch:async()=>Response.json({accessToken:'fake-login'})
+  })
+  let opened=0
+  s.vscode.env.openExternal=async()=>{opened++;return true}
+  s.vscode.window.withProgress=(_,run)=>run(null,{onCancellationRequested:()=>({dispose(){}})})
+  await s.commands[s.status.command]()
+  assert.equal(opened,1)
+  assert.match(s.status.text,/ On$/)
+  assert.equal(s.config['editor.enabled'],true)
+  await s.command('signOut')
+  assert.match(s.status.text,/ Off$/)
+  assert.equal(await s.secrets.get(),undefined)
+})
+
+test('missing token during prediction and secret read failures never imply server denial',async()=>{
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+  shellEditor(s)
+  s.secrets.get=async()=>undefined
+  await s.command('suggest')
+  assert.match(s.status.text,/Not signed in/)
+  s.secrets.get=async()=>{throw new Error('storage error')}
+  s.setCredential('unreadable')
+  await tick()
+  assert.match(s.status.text,/Sign-in unavailable/)
+  assert.equal(s.connections.length,0)
+  assert.equal(s.metadata,undefined)
+  await s.command('toggle')
+  assert.match(s.status.text,/ Off$/)
+})
+
+test('a stale credential check cannot override a newer sign-out',async()=>{
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+  let finish
+  s.secrets.get=()=>new Promise(resolve=>{finish=resolve})
+  s.setCredential('old')
+  assert.equal(s.metadata,undefined)
+  s.secrets.get=async()=>undefined
+  s.setCredential(undefined)
+  await tick()
+  finish('stale')
+  await tick()
+  assert.match(s.status.text,/Not signed in/)
+  assert.equal(s.metadata,undefined)
+})
+
+test('server denial stays distinct from missing local credentials',async()=>{
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {'editor.enabled':true,'terminal.enabled':true})
+  shellEditor(s)
+  s.httpStatus=403
+  await s.command('suggest')
+  assert.match(s.status.text,/Access denied/)
+  await s.command('toggle')
+  assert.match(s.status.text,/Off$/)
+  const picker={activeItems:[],onDidAccept(){},onDidHide(fn){this.hide=fn},dispose(){},show(){}}
+  s.vscode.window.createQuickPick=()=>picker
+  await s.command('options')
+  assert.equal(s.provider,undefined)
+  assert.deepEqual(picker.items.slice(0,2).map(i=>i.description),['Off','Access denied'])
+  await s.command('toggleTerminal')
+  const commands=[]
+  s.vscode.commands.executeCommand=async name=>commands.push(name)
+  await s.command('toggleTerminal')
+  assert.deepEqual(commands,['cursorTab.signIn'])
+  assert.equal(s.provider,undefined)
+  await s.vscode.workspace.getConfiguration().update('terminal.enabled',true)
+  assert.equal(s.provider,undefined)
+  s.setCredential('new login')
+  await tick()
+  assert.ok(s.provider)
+  assert.deepEqual(picker.items.slice(0,2).map(i=>i.description),['Off','On'])
+  picker.hide()
+})
+
+test('removing local credentials cancels pending consent and releases active requests',async()=>{
+  const s=await session(['terminalCompletionProvider','inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+  shellEditor(s)
+  let answer
+  s.vscode.window.showWarningMessage=()=>new Promise(resolve=>{answer=resolve})
+  const enabling=s.command('toggleTerminal')
+  s.deferred=true
+  const pending=s.command('suggest')
+  await tick()
+  assert.equal(s.signal.aborted,false)
+  s.setCredential(undefined)
+  answer('Enable')
+  await Promise.all([pending,enabling])
+  assert.equal(s.signal.aborted,true)
+  assert.notEqual(s.config['terminal.enabled'],true)
+  assert.equal(s.provider,undefined)
+  assert.equal(s.metadata,undefined)
+  assert.match(s.status.text,/Not signed in/)
+})
+
 test('editor enablement survives reload, covers multiple roots and honors scope and sign out', async()=>{
   const manifest=require('../package.json')
   assert.equal(manifest.contributes.configuration.properties['cursorTab.verbose'],undefined)
   const setting=manifest.contributes.configuration.properties['cursorTab.editor.enabled']
   assert.equal(setting.default,false)
   assert.equal(setting.scope,'application')
-  const first=session([])
+  const first=await session([])
   await first.command('toggle')
-  const s=session([],undefined,{},first.config)
+  const s=await session([],undefined,{},first.config)
   const doc=shellEditor(s)
   s.frames=[[2,{}]]
   assert.match(s.status.text,/On/)
@@ -340,7 +489,7 @@ test('editor enablement survives reload, covers multiple roots and honors scope 
 })
 
 test('verbose output separates empty responses, filtered edits, errors and inline handoff without data',async()=>{
-  const s=session([])
+  const s=await session([])
   shellEditor(s)
   await s.command('toggle')
   s.frames=[[2,{}]]
@@ -378,7 +527,7 @@ test('verbose output separates empty responses, filtered edits, errors and inlin
 })
 
 test('terminal logging omits sensitive input and identifies filtered output',async()=>{
-  const s=session(['terminalCompletionProvider'],undefined,{}, {verbose:true})
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {verbose:true})
   await s.command('toggleLog')
   await s.command('toggleTerminal')
   await s.request('echo $env:API_KEY')
@@ -390,7 +539,7 @@ test('terminal logging omits sensitive input and identifies filtered output',asy
 })
 
 test('invalid config values cannot opt in to editor, terminal or logging', async()=>{
-  const s=session(['terminalCompletionProvider'],undefined,{},{
+  const s=await session(['terminalCompletionProvider'],undefined,{},{
     'editor.enabled':'false','terminal.enabled':{},verbose:'true'
   })
   shellEditor(s)
@@ -401,7 +550,7 @@ test('invalid config values cannot opt in to editor, terminal or logging', async
 })
 
 test('sign out during consent prevents a late editor enable',async()=>{
-  const s=session([])
+  const s=await session([])
   let resolve
   s.vscode.window.showWarningMessage=()=>new Promise(done=>{resolve=done})
   const enable=s.command('toggle')
@@ -413,7 +562,7 @@ test('sign out during consent prevents a late editor enable',async()=>{
 })
 
 test('sign out pauses requests before the settings write completes',async()=>{
-  const s=session([],undefined,{}, {'editor.enabled':true})
+  const s=await session([],undefined,{}, {'editor.enabled':true})
   shellEditor(s)
   let finish
   const config=s.vscode.workspace.getConfiguration()
@@ -426,7 +575,7 @@ test('sign out pauses requests before the settings write completes',async()=>{
 })
 
 test('log commands toggle directly, viewing is read only and invalid edits have a safe reason',async()=>{
-  const s=session([],undefined,{}, {'editor.enabled':true})
+  const s=await session([],undefined,{}, {'editor.enabled':true})
   shellEditor(s)
   s.vscode.window.showInformationMessage=()=>assert.fail('unexpected prompt')
   const warnings=[]
@@ -461,7 +610,7 @@ test('log commands toggle directly, viewing is read only and invalid edits have 
 })
 
 test('logging belongs to one activation, even with a legacy setting, and show events follow their own request',async()=>{
-  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,verbose:true})
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,verbose:true})
   const doc=shellEditor(s)
   await s.command('suggest')
   assert.equal(s.output,undefined)
@@ -471,7 +620,7 @@ test('logging belongs to one activation, even with a legacy setting, and show ev
   assert.match(s.output.at(-1),/#1 manual event=inline-provided/)
   s.inline.handleDidShowCompletionItem(item)
   assert.match(s.output.at(-1),/#1 manual event=inline-shown/)
-  const reload=session([],undefined,{},s.config)
+  const reload=await session([],undefined,{},s.config)
   shellEditor(reload)
   await reload.command('suggest')
   assert.equal(reload.output,undefined)
@@ -493,7 +642,7 @@ const ranged=(start,end,text)=>({rangeToReplace:{startLineNumber:start,endLineNu
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 
 async function streamingEditor() {
-  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true})
   const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
   let source=doc.getText(),offset=source.length
   doc.getText=()=>source
@@ -630,7 +779,7 @@ test('real loopback HTTP/2 multiplexes editor and terminal, cancelling only the 
   })
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
   t.after(()=>{for(const c of clients)c.destroy(); server.close()})
-  const s=session(['terminalCompletionProvider'],undefined,{}, {'editor.enabled':true,'terminal.enabled':true})
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {'editor.enabled':true,'terminal.enabled':true})
   shellEditor(s)
   s.connect=()=>{
     const client=http.connect('http://127.0.0.1:'+server.address().port)
@@ -766,7 +915,7 @@ test('dismiss, undo or typing cancel a continuation and only typing schedules a 
 })
 
 test('new requests hide stale native inline items before triggering a replacement',async()=>{
-  const s=session([],undefined,{}, {'editor.enabled':true})
+  const s=await session([],undefined,{}, {'editor.enabled':true})
   shellEditor(s)
   const events=[]
   s.vscode.commands.executeCommand=async (command,...args)=>{
@@ -861,7 +1010,7 @@ test('native Tab may replace a typed prefix with the whole suggestion, only an e
 })
 
 test('native edit uses the target range, stays visible on jump, and never opens a hover',async()=>{
-  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,excludeCopilot:false})
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,excludeCopilot:false})
   const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
   const position=offset=>({line:0,character:offset,isEqual(other){return other.line===0&&other.character===offset}})
   doc.positionAt=position
@@ -889,7 +1038,7 @@ test('native edit uses the target range, stays visible on jump, and never opens 
 
 test('ungranted or disabled inline edits keep the fallback and highlight both snippets as shell',async()=>{
   for(const grants of [[],['inlineCompletionsAdditions']]){
-    const s=session(grants,undefined,{}, {'editor.enabled':true,'inlineSuggest.enabled':!grants.length})
+    const s=await session(grants,undefined,{}, {'editor.enabled':true,'inlineSuggest.enabled':!grants.length})
     const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
     const blocks=[],commands=[]
     s.vscode.MarkdownString=class {
@@ -912,7 +1061,7 @@ test('ungranted or disabled inline edits keep the fallback and highlight both sn
 })
 
 test('another provider showing an edit cannot arm our pending Tab or accept command',async()=>{
-  const s=session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,excludeCopilot:false})
+  const s=await session(['inlineCompletionsAdditions'],undefined,{}, {'editor.enabled':true,excludeCopilot:false})
   const doc=shellEditor(s),editor=s.vscode.window.activeTextEditor
   const pos=editor.selection.active
   doc.positionAt=()=>pos
@@ -994,7 +1143,7 @@ async function protectedInstall(t, {stage='write',code='EACCES',platform='win32'
       done(exit?Object.assign(new Error('private command'),{code:exit}):null,'','')
     }}
   }
-  const s=session([],app,zh?require('../l10n/bundle.l10n.zh-cn.json'):{},{},host)
+  const s=await session([],app,zh?require('../l10n/bundle.l10n.zh-cn.json'):{},{},host)
   s.vscode.window.showWarningMessage=async (title,options,enable)=>{
     if(enable)return enable
     warnings.push(title)

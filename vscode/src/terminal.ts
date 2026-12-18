@@ -14,7 +14,7 @@ type TerminalProvider = {
 
 type Register = (provider: TerminalProvider, ...triggers: string[]) => vs.Disposable;
 
-export function registerTerminal(context: vs.ExtensionContext, secret: string, denied: () => void, log: Logging,
+export function registerTerminal(context: vs.ExtensionContext, readToken: () => Promise<string | undefined>, denied: () => void, log: Logging,
     sessionSignal: () => AbortSignal, connections: Connections) {
     const { commands, workspace, window } = vs;
     const register = (window as typeof window & { registerTerminalCompletionProvider?: Register })
@@ -24,7 +24,7 @@ export function registerTerminal(context: vs.ExtensionContext, secret: string, d
     const enabled = () => config().get<boolean>('terminal.enabled', false) === true;
     let controller: AbortController | undefined;
     let registration: vs.Disposable | undefined;
-    let paused = false;
+    let paused = true;
 
     function cancel() {
         controller?.abort();
@@ -52,12 +52,11 @@ export function registerTerminal(context: vs.ExtensionContext, secret: string, d
             const listener = token.onCancellationRequested(() => current.abort());
             try {
                 await delay(140, undefined, { signal });
-                const credential = await context.secrets.get(secret);
-                if (signal.aborted || !available(terminal)) {
+                const credential = await readToken();
+                if (!credential || signal.aborted || !available(terminal)) {
                     trace?.finish(signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled');
                     return [];
                 }
-                if (!credential) throw new TabDenied();
                 const edits = await predict(connections, doc, credential, signal, trace);
                 if (signal.aborted || !available(terminal)) {
                     trace?.finish(signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled');
@@ -106,7 +105,7 @@ export function registerTerminal(context: vs.ExtensionContext, secret: string, d
         }
         if (!supported) return commands.executeCommand('cursorTab.enableProposedApi');
         if (!local()) return window.showInformationMessage(vs.l10n.t('Cursor Tab: Open a trusted local window first.'));
-        const signedIn = !!await context.secrets.get(secret);
+        const signedIn = !!await readToken();
         if (signal.aborted) return;
         if (!signedIn) return commands.executeCommand('cursorTab.signIn');
         const answer = await window.showWarningMessage(vs.l10n.t('Enable Cursor Tab terminal suggestions?'), {
@@ -114,7 +113,6 @@ export function registerTerminal(context: vs.ExtensionContext, secret: string, d
             detail: vs.l10n.t('In trusted local windows, the current command line (including arguments) and caret position will be sent to Cursor. This stays enabled across restarts. Filters cannot detect all secrets. Turn off before entering credentials.')
         }, vs.l10n.t('Enable'));
         if (signal.aborted || answer !== vs.l10n.t('Enable') || !local()) return;
-        paused = false;
         await config().update('terminal.enabled', true, vs.ConfigurationTarget.Global);
         refresh();
         if (registration) {

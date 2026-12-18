@@ -15,7 +15,7 @@ An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline comple
 1. Download [cursor-tab-0.2.15.vsix](https://github.com/Issacy/cursor-tab/releases/download/v0.2.15/cursor-tab-0.2.15.vsix). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
 2. Open a code file in a trusted local folder. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
 3. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
-4. Click **Off** beside the Cursor Tab icon in the status bar, or run **Cursor Tab: Toggle Global Editor Suggestions**. Review the prompt and enable suggestions. The setting persists across restarts and updates.
+4. If the status bar shows **Off**, click it and confirm to enable editor suggestions. If it already shows **On**, you can start typing.
 5. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 350 ms, or run **Cursor Tab: Request Suggestion**.
 
 The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Remote windows, virtual workspaces and files outside a local project are unsupported.
@@ -47,7 +47,9 @@ Terminal requests send the current line **including arguments**, caret position 
 
 No other files or edit history are attached. Files over 100,000 UTF-16 code units, plaintext, logs and several sensitive paths such as `.env`, `.ssh` and `*.key` are skipped. This filter cannot detect all secrets. Disable suggestions before opening sensitive code.
 
-Browser approval is polled for up to three minutes. The extension keeps the access token in VS Code SecretStorage and never reads a Cursor profile. **Cursor Tab: Sign Out Locally** removes the local token. It does not revoke a browser session. There is no automatic token refresh. If access is denied, suggestions pause. Check your account's Tab access and sign in again if needed.
+VS Code Settings Sync can carry your suggestion preferences across devices. Your sign-in stays on this device. When editor suggestions are off, the status bar shows **Off** even when signed out. If suggestions are enabled but this device has no token, click **Not signed in** to sign in and use your saved preferences.
+
+Browser approval is polled for up to three minutes. The extension keeps the access token in VS Code SecretStorage and never reads a Cursor profile. **Cursor Tab: Sign Out Locally** removes the local token and switches off editor suggestions. It does not revoke a browser session. There is no automatic token refresh. If access is denied, suggestions pause. Check your account's Tab access and sign in again if needed.
 
 ## Troubleshooting
 

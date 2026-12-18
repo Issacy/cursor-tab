@@ -1,17 +1,17 @@
 import * as vs from 'vscode';
 import { hasApi } from './proposals';
 
-export async function showOptions(context: vs.ExtensionContext, editorEnabled: boolean) {
+function options(context: vs.ExtensionContext) {
     const config = vs.workspace.getConfiguration('cursorTab');
     const state = (enabled: boolean) => enabled ? vs.l10n.t('On') : vs.l10n.t('Off');
     const terminal = config.get<boolean>('terminal.enabled', false) === true;
     const exclude = config.get<boolean>('excludeCopilot', true);
     const remind = config.get<boolean>('remindProposedApi', true);
     const verbose = config.get<boolean>('verbose', false) === true;
-    const items = [
+    return [
         {
             label: vs.l10n.t('Editor suggestions'),
-            description: state(editorEnabled),
+            description: state(config.get<boolean>('editor.enabled', false) === true),
             detail: vs.l10n.t('Applies to all trusted local projects across restarts.'),
             run: () => vs.commands.executeCommand('cursorTab.toggle')
         },
@@ -41,16 +41,49 @@ export async function showOptions(context: vs.ExtensionContext, editorEnabled: b
             label: vs.l10n.t('Debug logging'),
             description: state(verbose),
             detail: vs.l10n.t('Show timing, response counts and outcomes in Output without file or command contents.'),
-            run: async () => {
-                await config.update('verbose', !verbose, vs.ConfigurationTarget.Global);
-                if (!verbose) await vs.commands.executeCommand('cursorTab.showLog');
-            }
+            run: () => vs.commands.executeCommand('cursorTab.toggleLog')
         }
     ];
-    const choice = await vs.window.showQuickPick(items, {
-        title: vs.l10n.t('Cursor Tab Options'),
-        placeHolder: vs.l10n.t('Select an option to toggle it'),
-        matchOnDetail: true
+}
+
+export function showOptions(context: vs.ExtensionContext) {
+    const picker = vs.window.createQuickPick<ReturnType<typeof options>[number]>();
+    picker.title = vs.l10n.t('Cursor Tab Options');
+    picker.placeholder = vs.l10n.t('Select an option to toggle it');
+    picker.matchOnDetail = true;
+    picker.ignoreFocusOut = true;
+    picker.items = options(context);
+    let closed = false;
+
+    function refresh() {
+        if (closed) return;
+        const index = picker.items.indexOf(picker.activeItems[0]);
+        picker.items = options(context);
+        if (index >= 0) picker.activeItems = [picker.items[index]];
+    }
+
+    const changes = vs.workspace.onDidChangeConfiguration(event => {
+        if (!picker.busy && event.affectsConfiguration('cursorTab')) refresh();
     });
-    await choice?.run();
+    picker.onDidHide(() => {
+        closed = true;
+        changes.dispose();
+        picker.dispose();
+    });
+    picker.onDidAccept(async () => {
+        const choice = picker.activeItems[0];
+        if (!choice || closed || picker.busy) return;
+        picker.busy = true;
+        try {
+            await choice.run();
+        } catch {
+            void vs.window.showErrorMessage(vs.l10n.t('Cursor Tab: Could not update this option.'));
+        } finally {
+            if (!closed) {
+                picker.busy = false;
+                refresh();
+            }
+        }
+    });
+    picker.show();
 }

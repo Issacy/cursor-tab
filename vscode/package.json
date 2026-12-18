@@ -1,7 +1,7 @@
 {
   "name": "cursor-tab",
   "displayName": "%displayName%",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
@@ -95,6 +95,11 @@
         "command": "cursorTab.options",
         "category": "Cursor Tab",
         "title": "%command.options%"
+      },
+      {
+        "command": "cursorTab.toggleLog",
+        "category": "Cursor Tab",
+        "title": "%command.toggleLog%"
       },
       {
         "command": "cursorTab.showLog",

@@ -56,5 +56,5 @@
   "Show timing, response counts and outcomes in Output without file or command contents.": "在「输出」中查看耗时、响应数量和结果，不记录文件或命令内容。",
   "Cursor Tab diagnostic logging enabled.": "已开启 Cursor Tab 调试日志。",
   "Cursor Tab diagnostic logging disabled.": "已关闭 Cursor Tab 调试日志。",
-  "Enable diagnostic logging for Cursor Tab?": "要开启 Cursor Tab 调试日志吗？"
+  "Cursor Tab: Could not update this option.": "Cursor Tab 无法更新此选项。"
 }

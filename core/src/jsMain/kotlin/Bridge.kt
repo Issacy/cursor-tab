@@ -1,12 +1,19 @@
 @file:OptIn(ExperimentalJsExport::class)
 
 import tab.EditPlan
+import tab.InvalidRange
 
 @JsExport
 class Predictions(source: String) {
     private val plan = EditPlan(source)
 
-    fun replace(first: Int, last: Int, text: String) = plan.replace(first, last, text)
+    val lineCount get() = plan.lineCount
+    fun tryReplace(first: Int, last: Int, text: String): String? = try {
+        plan.replace(first, last, text)
+        null
+    } catch (e: InvalidRange) {
+        e.reason
+    }
     fun edits(): Array<Suggestion> = plan.edits.map { Suggestion(it.start, it.end, it.text) }.toTypedArray()
 }
 

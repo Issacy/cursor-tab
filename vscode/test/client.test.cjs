@@ -60,3 +60,47 @@ test('rejects malformed UTF-8, invalid fields and implicit deletion', async () =
   const explicit = await decode([range,frame({text:''}),frame({doneEdit:true}),end])
   assert.deepEqual(planEdits('foo',explicit,0),[{start:0,end:3,text:''}])
 })
+
+test('two decoded shell ranges retain only a safe first insertion when the next range conflicts',async()=>{
+  const source='# for 10000\n'
+  for (const next of [2,3]) {
+    const input=[{modelInfo:{}},{},{},{}]
+    for(const [i,line] of [2,next].entries()){
+      input.push({beginEdit:true},{rangeToReplace:{startLineNumber:line,endLineNumberInclusive:line}},
+        {text:i?'wrong':'for i in sequence; do\n  echo "$i"\ndone'})
+      if(i===0)input.push({doneEdit:true})
+      else input.at(-1).doneEdit=true
+    }
+    assert.equal(input.length,11)
+    const decoded=await decode([...input.map(o=>frame(o)),frame({},2)])
+    assert.equal(decoded.length,2)
+    assert.throws(()=>planEdits(source,decoded,source.length))
+    assert.throws(()=>planEdits(source,decoded,source.length-1,{editor:true}))
+    assert.deepEqual(planEdits(source,decoded,source.length,{editor:true}),
+      [{start:source.length,end:source.length,text:decoded[0].text}])
+  }
+})
+
+test('an explicit empty line span inserts before the original line and rebases the next edit',()=>{
+  const edits=planEdits('x\r\ny',[{first:2,last:1,text:'a\nb'},{first:2,last:2,text:'z'}],3)
+  assert.deepEqual(edits,[{start:3,end:3,text:'a\r\nb\r\n'},{start:9,end:10,text:'z'}])
+})
+
+test('invalid first spans, replacements and malformed trailing edits fail closed',()=>{
+  const source='ab\ncd'
+  const good={first:2,last:2,text:'cd!'}
+  for(const bad of [{first:0,last:0},{first:4,last:3},{first:2,last:0},{first:1,last:2**32+1}]){
+    assert.throws(()=>planEdits(source,[{...bad,text:'x'},good],5,{editor:true}))
+  }
+  for(const bad of [{first:2,last:0},{first:0,last:0},{}]){
+    assert.throws(()=>planEdits(source,[good,{...bad,text:'x'}],5,{editor:true}))
+  }
+  assert.throws(()=>planEdits(source,[{...good,text:'x'},good],5,{editor:true}))
+})
+
+test('ambiguous edits to an empty file and payload-free edit blocks do not return a partial completion',async()=>{
+  const candidates=[{first:1,last:0,text:'X'},{first:1,last:1,text:'Y'},{first:2,last:1,text:'Z'}]
+  assert.throws(()=>planEdits('',candidates,0,{editor:true}))
+  assert.throws(()=>planEdits('',candidates.slice(0,2),0,{editor:true}))
+  await assert.rejects(decode([frame({text:'first',doneEdit:true}),frame({beginEdit:true}),frame({doneEdit:true}),frame({},2)]))
+})

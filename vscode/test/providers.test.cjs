@@ -39,7 +39,7 @@ function session(grants, root, messages = {}, initial = {}) {
     workspace:{
       isTrusted:true, getWorkspaceFolder:()=>({uri:'file:///demo'}),
       onDidChangeWorkspaceFolders:event,onDidChangeTextDocument:event,
-      onDidChangeConfiguration:fn=>events.on('config',fn),
+      onDidChangeConfiguration:fn=>{events.on('config',fn);return {dispose:()=>events.off('config',fn)}},
       getConfiguration:()=>({
         get:(key,fallback)=>config[key]??fallback,
         update:async (key,value)=>{config[key]=value; events.emit('config',{affectsConfiguration:k=>k==='cursorTab.'+key})}
@@ -173,7 +173,7 @@ test('Simplified Chinese covers the manifest and preserves the command IDs',()=>
     assert.ok(en[key])
     assert.match(zh[key],/[\u4e00-\u9fff]/)
   }
-  assert.equal(manifest.contributes.commands.length,10)
+  assert.equal(manifest.contributes.commands.length,11)
   for(const cmd of manifest.contributes.commands) {
     assert.equal(cmd.title,'%command.'+cmd.command.slice('cursorTab.'.length)+'%')
   }
@@ -223,18 +223,25 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   const off=chinese?'已关闭':'Off',on=chinese?'已开启':'On'
   const labels=chinese?['编辑器补全','终端补全','排除 Copilot 补全','实验性 API 授权提醒','调试日志']:
     ['Editor suggestions','Terminal suggestions','Exclude Copilot suggestions','Proposed API reminders','Debug logging']
-  let index=-1, choices, allow=false
+  let allow=false, opens=0, prompts=0
   s.vscode.commands.executeCommand=async id=>s.commands[id]?.()
-  ui.showWarningMessage=async()=>allow?(chinese?'启用':'Enable'):undefined
-  ui.showQuickPick=async(items,options)=>{
-    choices=items
-    assert.equal(options.title,chinese?'Cursor Tab 选项':'Cursor Tab Options')
-    assert.deepEqual(items.map(i=>i.label),labels)
-    return items[index]
+  ui.showWarningMessage=async()=>{prompts++;return allow?(chinese?'启用':'Enable'):undefined}
+  ui.showInformationMessage=async()=>{prompts++}
+  const picker={
+    activeItems:[],show(){opens++},dispose(){this.disposed=true},
+    onDidAccept(fn){this.accept=fn},onDidHide(fn){this.hide=fn}
   }
-  const pick=async n=>{index=n;await s.command('options')}
-  await pick(-1)
-  assert.deepEqual(choices.map(i=>i.description),[off,off,on,off,off])
+  ui.createQuickPick=()=>picker
+  await s.command('options')
+  assert.equal(picker.title,chinese?'Cursor Tab 选项':'Cursor Tab Options')
+  assert.deepEqual(picker.items.map(i=>i.label),labels)
+  const pick=async n=>{
+    picker.activeItems=[picker.items[n]]
+    await picker.accept()
+    assert.equal(picker.activeItems[0],picker.items[n])
+    assert.equal(picker.disposed,undefined)
+  }
+  assert.deepEqual(picker.items.map(i=>i.description),[off,off,on,off,off])
   assert.deepEqual(s.config,{remindProposedApi:false})
   await pick(0)
   await pick(1)
@@ -248,10 +255,18 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   await pick(2)
   assert.equal(s.metadata,undefined)
   await pick(3)
+  const before=prompts
   await pick(4)
   assert.equal(s.shown,true)
-  await pick(-1)
-  assert.deepEqual(choices.map(i=>i.description),[on,on,off,on,on])
+  assert.deepEqual(picker.items.map(i=>i.description),[on,on,off,on,on])
+  await pick(4)
+  assert.equal(picker.items[4].description,off)
+  await s.command('showLog')
+  assert.equal(s.config.verbose,false)
+  assert.equal(prompts,before)
+  assert.equal(opens,1)
+  picker.hide()
+  assert.equal(picker.disposed,true)
   assert.equal(s.config.remindProposedApi,true)
   assert.equal(s.config.excludeCopilot,false)
 })
@@ -404,4 +419,33 @@ test('sign out pauses requests before the settings write completes',async()=>{
   finish()
   await signingOut
   assert.equal(s.sent.length,0)
+})
+
+test('log commands toggle directly, viewing is read only and invalid edits have a safe reason',async()=>{
+  const s=session([],undefined,{}, {'editor.enabled':true})
+  shellEditor(s)
+  s.vscode.window.showInformationMessage=()=>assert.fail('unexpected prompt')
+  s.vscode.window.showWarningMessage=message=>assert.match(message,/Connection failed/)
+  await s.command('showLog')
+  assert.equal(s.config.verbose,undefined)
+  await s.command('toggleLog')
+  assert.equal(s.config.verbose,true)
+  const edit=(first,last,text)=>[0,{beginEdit:true,rangeToReplace:{startLineNumber:first,endLineNumberInclusive:last},text,doneEdit:true}]
+  s.frames=[edit(2,2,'secret_primary'),edit(2,2,'private_secondary'),[2,{}]]
+  await s.command('suggest')
+  assert.match(s.output.join(' '),/plan lines=2 spans=2\.\.2\(14\),2\.\.2\(17\)/)
+  assert.match(s.output.at(-1),/result=inline .*edits=1 .*candidate=2 issue=overlap fallback=caret/)
+  s.frames=[edit(3,3,'private_first'),[2,{}]]
+  await s.command('suggest')
+  assert.match(s.output.at(-1),/result=failed stage=plan .*candidate=1 issue=out-of-bounds fallback=none/)
+  s.frames=[[0,{text:{hidden:'private_error'}}],[2,{}]]
+  await s.command('suggest')
+  assert.match(s.output.at(-1),/result=failed stage=decode .*issue=text-type/)
+  assert.doesNotMatch(s.output.join(' '),/secret|private|test-only|fake|path\.sh/)
+  await s.command('toggleLog')
+  assert.equal(s.config.verbose,false)
+  const n=s.output.length
+  await s.command('showLog')
+  await s.command('suggest')
+  assert.equal(s.output.length,n)
 })

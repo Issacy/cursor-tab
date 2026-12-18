@@ -1,4 +1,4 @@
-import { registerLogging } from './logging';
+import { registerLogging, type Trace } from './logging';
 import * as vs from 'vscode';
 import { hasApi, registerProposals } from './proposals';
 import { registerTerminal } from './terminal';
@@ -14,6 +14,7 @@ type Pending = {
     queue: Edit[];
     inline: boolean;
     acceptedEnd?: number;
+    trace?: Trace;
 };
 
 export function activate(context: vs.ExtensionContext) {
@@ -54,9 +55,9 @@ export function activate(context: vs.ExtensionContext) {
         status.show();
     }
 
-    function clear(hideInline = false) {
+    function clear(hideInline = false, cause = 'reset') {
         clearTimeout(timer);
-        active?.abort();
+        active?.abort(cause);
         active = undefined;
         if (pending) {
             if (hideInline && pending.inline && pending.editor === window.activeTextEditor) {
@@ -139,12 +140,12 @@ export function activate(context: vs.ExtensionContext) {
         if (!signal.aborted && choice === vs.l10n.t('Enable')) await setEnabled(true);
     }
 
-    function present(editor: vs.TextEditor, queue: Edit[], acceptedEnd?: number) {
+    function present(editor: vs.TextEditor, queue: Edit[], trace?: Trace, acceptedEnd?: number) {
         const doc = editor.document;
         const edit = queue[0];
         if (!edit || !eligible(editor) || editor !== window.activeTextEditor) return;
         const inline = edit.start === edit.end && edit.start === doc.offsetAt(editor.selection.active);
-        pending = { editor, version: doc.version, queue, inline, acceptedEnd };
+        pending = { editor, version: doc.version, queue, inline, acceptedEnd, trace };
         if (inline) {
             void commands.executeCommand('editor.action.inlineSuggest.trigger');
             return;
@@ -174,6 +175,7 @@ export function activate(context: vs.ExtensionContext) {
         const edit = queue[0];
         const start = doc.positionAt(edit.start);
         if (!editor.selection.active.isEqual(start)) {
+            p.trace?.event('jump');
             editor.selection = new vs.Selection(start, start);
             editor.revealRange(new vs.Range(start, start), vs.TextEditorRevealType.InCenterIfOutsideViewport);
             update(vs.l10n.t('Tab to apply'));
@@ -193,7 +195,7 @@ export function activate(context: vs.ExtensionContext) {
             if (manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: Enable suggestions and select a supported local code file.'));
             return;
         }
-        clear();
+        clear(false, 'superseded');
         const controller = active = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
         const doc = editor.document, version = doc.version, pos = editor.selection.active;
@@ -201,7 +203,7 @@ export function activate(context: vs.ExtensionContext) {
         try {
             const token = await context.secrets.get(secret);
             if (!token) throw new TabDenied();
-            if (active !== controller) return trace?.finish('cancelled');
+            if (active !== controller) return trace?.failure(signal, false);
             if (doc.version !== version || editor !== window.activeTextEditor ||
                 !editor.selection.active.isEqual(pos) || !eligible(editor)) {
                 trace?.finish('stale');
@@ -211,13 +213,13 @@ export function activate(context: vs.ExtensionContext) {
                 path: workspace.asRelativePath(doc.uri, false).replace(/\\/g, '/'),
                 language: doc.languageId, text: doc.getText(), line: pos.line, column: pos.character,
                 offset: doc.offsetAt(pos)
-            }, token, signal, trace);
-            if (active !== controller) return trace?.finish('cancelled');
+            }, token, signal, trace, true);
+            if (active !== controller) return trace?.failure(signal, false);
             if (doc.version !== version || !editor.selection.active.isEqual(pos)) return trace?.finish('stale');
             active = undefined;
             update();
             if (queue.length) {
-                present(editor, queue);
+                present(editor, queue, trace);
                 trace?.finish(pending?.queue !== queue ? 'stale' : pending.inline ? 'inline' : 'next-edit');
             } else trace?.empty();
             if (!queue.length && manual) void window.showInformationMessage(vs.l10n.t('Cursor Tab: No edit suggested.'));
@@ -239,16 +241,23 @@ export function activate(context: vs.ExtensionContext) {
         if (!editor || editor.document !== event.document || !event.contentChanges.length) return;
         const p = pending;
         const [change] = event.contentChanges;
-        clear();
-        if (!editorEnabled() || blocked || event.reason || event.contentChanges.length !== 1) return;
+        clear(false, 'document-changed');
+        if (!editorEnabled() || blocked) return;
+        if (event.reason || event.contentChanges.length !== 1) {
+            log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
+            return;
+        }
         const edit = p?.queue[0];
-        if (p && edit && p.editor === editor && event.document.version === p.version + 1 &&
+        const matched = p && edit && p.editor === editor && event.document.version === p.version + 1 &&
             change.rangeOffset === edit.start && change.rangeLength === edit.end - edit.start &&
-            change.text === edit.text && p.queue.length > 1) {
+            change.text === edit.text;
+        if (matched) p.trace?.event('edit-matched');
+        if (matched && p.queue.length > 1) {
             const version = event.document.version;
             timer = setTimeout(() => {
                 if (version === event.document.version) {
-                    present(editor, p.queue.slice(1), edit.start + edit.text.length);
+                    p.trace?.event('next-queued');
+                    present(editor, p.queue.slice(1), p.trace, edit.start + edit.text.length);
                 }
             }, 0);
         } else {
@@ -261,6 +270,7 @@ export function activate(context: vs.ExtensionContext) {
             const p = pending;
             if (!p?.inline || p.editor !== window.activeTextEditor || doc !== p.editor.document ||
                 doc.version !== p.version || doc.offsetAt(pos) !== p.queue[0].start) return [];
+            p.trace?.event('inline-provided');
             return [new vs.InlineCompletionItem(p.queue[0].text, new vs.Range(pos, pos))];
         }
     };
@@ -298,17 +308,17 @@ export function activate(context: vs.ExtensionContext) {
         workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('cursorTab.editor.enabled')) {
                 if (!editorEnabled()) blocked = false;
-                clear(true);
+                clear(true, 'settings-changed');
             } else if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
-        commands.registerCommand('cursorTab.options', () => showOptions(context, editorEnabled())),
+        commands.registerCommand('cursorTab.options', () => showOptions(context)),
         commands.registerCommand('cursorTab.signIn', signIn),
         commands.registerCommand('cursorTab.signOut', async () => {
             if (session.signal.aborted) return;
             session.abort();
             signingIn?.abort();
             terminal.pause();
-            clear(true);
+            clear(true, 'sign-out');
             const results = await Promise.allSettled([setEnabled(false), context.secrets.delete(secret)]);
             session = new AbortController();
             blocked = editorEnabled();
@@ -319,13 +329,13 @@ export function activate(context: vs.ExtensionContext) {
         commands.registerCommand('cursorTab.toggle', toggle),
         commands.registerCommand('cursorTab.suggest', () => window.activeTextEditor && request(window.activeTextEditor, true)),
         commands.registerCommand('cursorTab.accept', accept),
-        commands.registerCommand('cursorTab.dismiss', () => clear(true)),
+        commands.registerCommand('cursorTab.dismiss', () => clear(true, 'dismissed')),
         workspace.onDidChangeWorkspaceFolders(() => clear(true)),
         workspace.onDidChangeTextDocument(changed),
-        window.onDidChangeActiveTextEditor(() => clear()),
+        window.onDidChangeActiveTextEditor(() => clear(false, 'editor-changed')),
         window.onDidChangeTextEditorSelection(e => {
             if (e.textEditor !== window.activeTextEditor) return;
-            if (active) clear();
+            if (active) clear(false, 'selection-changed');
             if (!pending) return;
             const at = e.textEditor.document.offsetAt(e.textEditor.selection.active);
             // The selection event for an accepted edit can arrive after its successor is displayed.

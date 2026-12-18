@@ -1,4 +1,4 @@
-import type { Trace } from './logging';
+import type { DecodeIssue, Trace } from './logging';
 import { connect, constants } from 'node:http2';
 import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
 
@@ -10,16 +10,35 @@ export class TabDenied extends Error {}
 const maxBytes = 1024 * 1024;
 const invalid = () => new Error('Invalid Tab response');
 
-export function planEdits(source: string, candidates: Candidate[], offset: number): Edit[] {
+type PlanOptions = { editor?: boolean; trace?: Trace };
+
+export function planEdits(source: string, candidates: Candidate[], offset: number,
+    { editor, trace }: PlanOptions = {}): Edit[] {
     const plan = new Predictions(source);
-    for (const item of candidates) {
-        if (item.first === undefined && item.last === undefined && candidates.length === 1) {
+    trace?.rangesForPlan(plan.lineCount, candidates);
+    for (const [index, item] of candidates.entries()) {
+        const { first, last } = item;
+        if (first === undefined && last === undefined && candidates.length === 1) {
             const eol = source.includes('\r\n') ? '\r\n' : '\n';
             return item.text ? [{ start: offset, end: offset, text: item.text.replace(/\r?\n/g, eol) }] : [];
         }
-        if (!Number.isSafeInteger(item.first) || !Number.isSafeInteger(item.last)
-            || item.first! < 1 || item.last! < item.first! || item.last! > source.length + 1) throw invalid();
-        plan.replace(item.first!, item.last!, item.text);
+        // Bound both values before crossing the Kotlin Int boundary.
+        if (first === undefined || last === undefined || !Number.isSafeInteger(first) ||
+            !Number.isSafeInteger(last) || Math.abs(first) > 0x7fffffff || Math.abs(last) > 0x7fffffff) {
+            trace?.rejected(index, 'invalid-range', false);
+            throw invalid();
+        }
+        const issue = plan.tryReplace(first, last, item.text);
+        if (issue) {
+            // A later prediction can refer to lines that do not exist in this snapshot.
+            // Keep only an independent insertion at the caret. Never guess a replacement range.
+            const primary = editor && index === 1 && candidates.length === 2 ? plan.edits()[0] : undefined;
+            const keep = !!primary && primary.start === offset && primary.end === offset &&
+                !!primary.text.trim() && (issue === 'overlap' || issue === 'out-of-bounds');
+            trace?.rejected(index, issue, keep);
+            if (!keep) throw invalid();
+            break;
+        }
     }
     return plan.edits().map(({ start, end, text }) => ({ start, end, text }));
 }
@@ -30,11 +49,15 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let hasText = false, inEdit = false, finished = false, removeEol = false;
     let pending: Buffer = Buffer.alloc(0), total = 0;
+    function reject(reason: DecodeIssue): never {
+        trace?.decodeError(reason);
+        throw invalid();
+    }
     function commit() {
         if (current) {
-            if (!hasText) throw invalid();
+            if (!hasText) reject('missing-text');
             if (removeEol) current.text = current.text.replace(/^\r?\n/, '');
-            if (edits.length >= 64) throw invalid();
+            if (edits.length >= 64) reject('candidate-limit');
             edits.push(current);
         }
         current = undefined;
@@ -43,58 +66,70 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     for await (const chunk of chunks) {
         if (trace) trace.stage = 'decode';
         total += chunk.length;
-        if (total > maxBytes) throw invalid();
+        if (trace) trace.bytes = total;
+        if (total > maxBytes) reject('size-limit');
         pending = Buffer.concat([pending, chunk]);
         while (pending.length >= 5) {
             const size = pending.readUInt32BE(1);
-            if (size > maxBytes || finished) throw invalid();
+            if (size > maxBytes || finished) reject(finished ? 'after-end' : 'size-limit');
             if (pending.length < 5 + size) break;
             const flag = pending[0];
-            if (flag !== 0 && flag !== 2) throw invalid();
-            const msg = JSON.parse(decoder.decode(pending.subarray(5, size + 5)));
-            if (!msg || typeof msg !== 'object' || Array.isArray(msg)) throw invalid();
+            if (flag !== 0 && flag !== 2) reject('frame-flag');
+            let msg;
+            try {
+                msg = JSON.parse(decoder.decode(pending.subarray(5, size + 5)));
+            } catch {
+                reject('invalid-json');
+            }
+            if (!msg || typeof msg !== 'object' || Array.isArray(msg)) reject('frame-shape');
             for (const key of ['beginEdit', 'doneEdit', 'shouldRemoveLeadingEol']) {
-                if (key in msg && typeof msg[key] !== 'boolean') throw invalid();
+                if (key in msg && typeof msg[key] !== 'boolean') reject('flag-type');
             }
             pending = pending.subarray(size + 5);
             if (msg.error) {
                 if (['unauthenticated','permission_denied'].includes(msg.error.code)) throw new TabDenied();
-                throw invalid();
+                reject('server-error');
             }
             if (flag === 2) { finished = true; continue; }
             trace?.frame(msg);
             if (msg.beginEdit) {
-                if (current || inEdit) throw invalid();
+                if (current || inEdit) reject('nested-edit');
                 inEdit = true;
             }
             if ('rangeToReplace' in msg) {
-                if (!msg.rangeToReplace) throw invalid();
+                if (!msg.rangeToReplace) reject('missing-range');
                 current ??= { text: '' };
-                if (current.first !== undefined) throw invalid();
+                if (current.first !== undefined) reject('duplicate-range');
                 const range = msg.rangeToReplace;
-                if (!Number.isSafeInteger(range.startLineNumber) || !Number.isSafeInteger(range.endLineNumberInclusive)) throw invalid();
+                if (!Number.isSafeInteger(range.startLineNumber) || !Number.isSafeInteger(range.endLineNumberInclusive)) reject('range-type');
                 current.first = range.startLineNumber;
                 current.last = range.endLineNumberInclusive;
                 removeEol = !!msg.shouldRemoveLeadingEol;
             }
             if (msg.text !== undefined) {
-                if (typeof msg.text !== 'string') throw invalid();
+                if (typeof msg.text !== 'string') reject('text-type');
                 current ??= { text: '' };
                 hasText = true;
                 current.text += msg.text;
             }
-            if (msg.doneEdit) commit();
+            if (msg.doneEdit) {
+                if (!current) reject('missing-text');
+                commit();
+            }
         }
         if (trace) trace.stage = 'stream';
     }
     if (trace) trace.stage = 'decode';
-    if (pending.length || inEdit || !finished) throw invalid();
+    if (pending.length) reject('truncated-frame');
+    if (inEdit) reject('unclosed-edit');
+    if (!finished) reject('missing-end');
     commit();
     return edits;
 }
 
-export async function predict(doc: Snapshot, token: string, signal: AbortSignal, trace?: Trace): Promise<Edit[]> {
+export async function predict(doc: Snapshot, token: string, signal: AbortSignal, trace?: Trace, editor = false): Promise<Edit[]> {
     signal.throwIfAborted();
+    trace?.snapshot(doc.line, doc.column, doc.text);
     const data = Buffer.from(JSON.stringify({
         currentFile: {
             relativeWorkspacePath: doc.path, contents: doc.text, languageId: doc.language,
@@ -117,7 +152,7 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal,
         }, { signal });
         stream.on('response', headers => {
             const status = Number(headers[constants.HTTP2_HEADER_STATUS]);
-            if (trace) trace.status = status;
+            trace?.response(status);
             if (status !== 200) stream.destroy(status === 401 || status === 403 ? new TabDenied() : invalid());
         });
         stream.end(Buffer.concat([head, data]));
@@ -129,7 +164,8 @@ export async function predict(doc: Snapshot, token: string, signal: AbortSignal,
             trace.candidates = edits.length;
             trace.emptyText = edits.every(item => !item.text);
         }
-        const result = planEdits(doc.text, edits, doc.offset);
+        const result = planEdits(doc.text, edits, doc.offset, { editor, trace });
+        trace?.planned(result);
         if (trace) {
             trace.edits = result.length;
             trace.stage = 'present';

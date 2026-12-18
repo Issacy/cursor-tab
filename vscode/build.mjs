@@ -4,7 +4,7 @@ import { copyFile } from 'node:fs/promises';
 const options = { bundle: true, platform: 'node', target: 'node20', external: ['vscode'] };
 await build({
     ...options, stdin: {
-        contents: "export * from './src/auth'; export * from './src/transport';",
+        contents: "export * from './src/product'; export * from './src/suggestions'; export * from './src/auth'; export * from './src/transport';",
         resolveDir: process.cwd()
     }, outfile: 'build/client.cjs'
 });

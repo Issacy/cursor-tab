@@ -1,4 +1,6 @@
 import * as vs from 'vscode';
+import { hasApi, registerProposals } from './proposals';
+import { registerTerminal } from './terminal';
 import { login } from './auth';
 import { Edit, predict, TabDenied } from './transport';
 
@@ -9,6 +11,7 @@ type Pending = {
     version: number;
     queue: Edit[];
     inline: boolean;
+    acceptedEnd?: number;
 };
 
 export function activate(context: vs.ExtensionContext) {
@@ -24,6 +27,17 @@ export function activate(context: vs.ExtensionContext) {
     let signingIn: AbortController | undefined;
     let pending: Pending | undefined;
     let blocked = false;
+    registerProposals(context);
+    const terminal = registerTerminal(context, secret, accessDenied);
+
+    function accessDenied() {
+        enabledFolder = undefined;
+        terminal.pause();
+        clear(true);
+        blocked = true;
+        update('Access denied');
+        void window.showErrorMessage('Cursor Tab: Session expired or Tab access denied. Suggestions paused. Sign in again or check account access.');
+    }
 
     function update(message = enabledFolder ? 'On' : 'Off') {
         status.text = '$(edit) Cursor Tab: ' + message;
@@ -44,6 +58,7 @@ export function activate(context: vs.ExtensionContext) {
             pending = undefined;
         }
         void commands.executeCommand('setContext', 'cursorTab.pending', false);
+        refreshInline();
         update();
     }
 
@@ -77,6 +92,9 @@ export function activate(context: vs.ExtensionContext) {
                     await context.secrets.store(secret, token);
                     if (controller.signal.aborted) await context.secrets.delete(secret);
                     if (!controller.signal.aborted) {
+                        terminal.resume();
+                        blocked = false;
+                        update();
                         void window.showInformationMessage('Cursor Tab: Signed in. Toggle suggestions in a trusted folder to try Tab access.');
                     }
                 } finally { listener.dispose(); }
@@ -107,12 +125,12 @@ export function activate(context: vs.ExtensionContext) {
         clear();
     }
 
-    function present(editor: vs.TextEditor, queue: Edit[]) {
+    function present(editor: vs.TextEditor, queue: Edit[], acceptedEnd?: number) {
         const doc = editor.document;
         const edit = queue[0];
         if (!edit || !eligible(editor) || editor !== window.activeTextEditor) return;
         const inline = edit.start === edit.end && edit.start === doc.offsetAt(editor.selection.active);
-        pending = { editor, version: doc.version, queue, inline };
+        pending = { editor, version: doc.version, queue, inline, acceptedEnd };
         if (inline) {
             void commands.executeCommand('editor.action.inlineSuggest.trigger');
             return;
@@ -183,10 +201,7 @@ export function activate(context: vs.ExtensionContext) {
             if (active !== controller) return;
             active = undefined;
             if (error instanceof TabDenied) {
-                enabledFolder = undefined;
-                blocked = true;
-                update('Access denied');
-                void window.showErrorMessage('Cursor Tab: Session expired or Tab access denied. Suggestions paused. Sign in again or check account access.');
+                accessDenied();
             } else {
                 update('Request failed');
                 if (manual) void window.showWarningMessage('Cursor Tab: Connection failed, timed out, or received an unsupported response.');
@@ -207,25 +222,61 @@ export function activate(context: vs.ExtensionContext) {
             change.text === edit.text && p.queue.length > 1) {
             const version = event.document.version;
             timer = setTimeout(() => {
-                if (version === event.document.version) present(editor, p.queue.slice(1));
+                if (version === event.document.version) {
+                    present(editor, p.queue.slice(1), edit.start + edit.text.length);
+                }
             }, 0);
         } else {
             timer = setTimeout(() => void request(editor), 350);
         }
     }
 
-    context.subscriptions.push(status, decoration,
-        vs.languages.registerInlineCompletionItemProvider({ scheme: 'file' }, {
-            provideInlineCompletionItems(doc, pos) {
-                const p = pending;
-                if (!p?.inline || p.editor !== window.activeTextEditor || doc !== p.editor.document ||
-                    doc.version !== p.version || doc.offsetAt(pos) !== p.queue[0].start) return [];
-                return [new vs.InlineCompletionItem(p.queue[0].text, new vs.Range(pos, pos))];
+    const inlineProvider: vs.InlineCompletionItemProvider = {
+        provideInlineCompletionItems(doc, pos) {
+            const p = pending;
+            if (!p?.inline || p.editor !== window.activeTextEditor || doc !== p.editor.document ||
+                doc.version !== p.version || doc.offsetAt(pos) !== p.queue[0].start) return [];
+            return [new vs.InlineCompletionItem(p.queue[0].text, new vs.Range(pos, pos))];
+        }
+    };
+    type RegisterInline = (selector: vs.DocumentSelector, provider: vs.InlineCompletionItemProvider,
+        metadata: { groupId: string; displayName: string; excludes: string[] }) => vs.Disposable;
+    let inline: vs.Disposable | undefined;
+    let excludedFolder: string | undefined;
+    let canExclude = hasApi(context, 'inlineCompletionsAdditions');
+
+    function refreshInline() {
+        const root = enabledFolder && canExclude && workspace.getConfiguration('cursorTab').get('excludeCopilot', true)
+            ? enabledFolder : undefined;
+        if (inline && root === excludedFolder) return;
+        inline?.dispose();
+        excludedFolder = root;
+        if (root) {
+            try {
+                const register = vs.languages.registerInlineCompletionItemProvider as RegisterInline;
+                inline = register({ scheme: 'file', pattern: new vs.RelativePattern(vs.Uri.parse(root), '**/*') },
+                    inlineProvider, { groupId: 'issacy.cursor-tab', displayName: 'Cursor Tab',
+                        excludes: ['completions', 'nes', 'github.copilot'] });
+                return;
+            } catch {
+                canExclude = false;
+                excludedFolder = undefined;
+                void window.showWarningMessage('Cursor Tab: Copilot exclusion unavailable. Using standard inline suggestions.');
             }
+        }
+        inline = vs.languages.registerInlineCompletionItemProvider({ scheme: 'file' }, inlineProvider);
+    }
+
+    refreshInline();
+    context.subscriptions.push(status, decoration,
+        { dispose() { inline?.dispose(); } },
+        workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration('cursorTab.excludeCopilot')) refreshInline();
         }),
         commands.registerCommand('cursorTab.signIn', signIn),
         commands.registerCommand('cursorTab.signOut', async () => {
             signingIn?.abort();
+            terminal.pause();
             enabledFolder = undefined;
             clear(true);
             await context.secrets.delete(secret);
@@ -248,7 +299,10 @@ export function activate(context: vs.ExtensionContext) {
             if (active) clear();
             if (!pending) return;
             const at = e.textEditor.document.offsetAt(e.textEditor.selection.active);
-            if (at !== pending.queue[0].start || !eligible(e.textEditor)) clear();
+            // The selection event for an accepted edit can arrive after its successor is displayed.
+            const expected = pending.acceptedEnd;
+            pending.acceptedEnd = undefined;
+            if ((at !== pending.queue[0].start && at !== expected) || !eligible(e.textEditor)) clear();
         }),
         { dispose() { clearTimeout(timer); active?.abort(); signingIn?.abort(); } }
     );

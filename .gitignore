@@ -9,6 +9,7 @@ build/
 dist/
 *.log
 *.vsix
+.venv/
 .env
 .env.*
 .DS_Store

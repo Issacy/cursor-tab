@@ -8,7 +8,7 @@
 
 ## 使用方法
 
-1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.1.0.vsix`。
+1. 在扩展面板的菜单中选择「从 VSIX 安装」，选取本地构建的 `vscode/cursor-tab-0.2.0.vsix`。
 2. 在受信任的本地文件夹中打开代码文件，运行 **Cursor Tab: Sign In via Browser**，在浏览器中批准登录。等待期间可以在 VS Code 取消。
 3. 点击状态栏的 **Cursor Tab: Off**，或运行 **Cursor Tab: Toggle Suggestions for This Session**。阅读数据提示并确认后生效。当前窗口一次只启用一个文件夹，插件重启后默认关闭。
 4. 输入后停顿 350 毫秒，或执行 **Cursor Tab: Request Suggestion**。测试时建议打开 VS Code 行内建议，并暂停其他补全插件。
@@ -20,9 +20,18 @@
 | 一次返回多处修改 | 在同一文件中依次确认。其他编辑会丢弃剩余建议。暂不支持跨文件跳转。 |
 | 放弃建议 | 按 Esc 或执行 **Cursor Tab: Dismiss Suggestion**。 |
 
+## 可选的 VS Code API
+
+首次启动时选择 **Enable**，也可以稍后运行 **Cursor Tab: Enable Proposed API**。确认后，插件会把安装目录中的 `product.json` 备份到扩展存储目录，为自身添加 `inlineCompletionsAdditions` 和 `terminalCompletionProvider` 两项授权。请完全退出所有 VS Code 窗口再启动。更新 VS Code 后可能需要重新授权。选 **Don't Ask Again** 可以关闭 `cursorTab.remindProposedApi`。如果安装目录只读，可完全退出后尝试通过 `code --enable-proposed-api=issacy.cursor-tab` 启动。不同版本的 VS Code 对实验性 API 的支持可能有差异。
+
+- **排除 Copilot**。获得行内补全 API 权限后，`cursorTab.excludeCopilot` 默认开启。当前会话启用编辑器补全的文件夹内会排除 Copilot 的行内补全和下一处编辑。关闭编辑器补全后解除排除，保留原有 Copilot 设置。
+- **终端补全**。默认关闭。登录后在受信任的本地窗口执行 **Cursor Tab: Toggle Terminal Suggestions**。它会切换用户设置 `cursorTab.terminal.enabled`，重启后保留，独立于编辑器开关。确保已开启 VS Code 的 Shell 集成和 `terminal.integrated.suggest.enabled`。新建集成 PowerShell 或 Bash 终端，输入 `git lo` 后按 Ctrl+Space，在原生建议列表里找 **Cursor Tab**，按 Tab 插入。执行前请检查整条命令。建议保持 `terminal.integrated.suggest.runOnEnter` 为 `never`，避免回车接受时直接执行。
+
+终端请求会发送**当前命令行及参数**、光标位置、模拟文件名和 Shell 语言，不额外附带终端输出、历史记录或工作目录。只展示光标处的单行插入建议。插件会跳过空白开头、超过 512 个 UTF-16 代码单元或命中常见凭据特征的输入。过滤可能漏掉敏感内容，输入密钥前请关闭终端补全。实际建议取决于 Shell 集成、网络延迟和模型返回结果。
+
 ## 数据与账号
 
-启用后，每次请求都会将当前文件的**完整内容（包括尚未保存的修改）**、相对路径、语言和光标位置发给 Cursor。不会附带其他文件或编辑历史。插件跳过超过 100,000 个 UTF-16 代码单元的文件、纯文本、日志和部分敏感路径，例如 `.env`、`.ssh` 和 `*.key`。过滤不能识别所有密钥，处理敏感代码前请先关闭补全。
+启用编辑器补全后，每次编辑器请求都会将当前文件的**完整内容（包括尚未保存的修改）**、相对路径、语言和光标位置发给 Cursor。不会附带其他文件或编辑历史。插件跳过超过 100,000 个 UTF-16 代码单元的文件、纯文本、日志和部分敏感路径，例如 `.env`、`.ssh` 和 `*.key`。过滤不能识别所有密钥，处理敏感代码前请先关闭补全。
 
 插件最多等待浏览器授权三分钟，仅将访问令牌存入 VS Code SecretStorage，不读取本机 Cursor 配置。**Cursor Tab: Sign Out Locally** 删除本地令牌，浏览器会话仍保留。当前不自动刷新令牌。服务端拒绝访问时，插件暂停补全，请检查账号的 Tab 权限，必要时重新登录。
 

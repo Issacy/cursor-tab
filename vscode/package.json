@@ -1,0 +1,93 @@
+{
+  "name": "cursor-tab",
+  "displayName": "Cursor Tab for VS Code (Unofficial)",
+  "version": "0.1.0",
+  "publisher": "Issacy",
+  "description": "Unofficial Cursor Tab integration for VS Code. Experimental inline completions and next edit suggestions.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Issacy/cursor-tab.git",
+    "directory": "vscode"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "cursorTab.signIn",
+        "category": "Cursor Tab",
+        "title": "Sign In via Browser"
+      },
+      {
+        "command": "cursorTab.signOut",
+        "category": "Cursor Tab",
+        "title": "Sign Out Locally"
+      },
+      {
+        "command": "cursorTab.toggle",
+        "category": "Cursor Tab",
+        "title": "Toggle Suggestions for This Session"
+      },
+      {
+        "command": "cursorTab.suggest",
+        "category": "Cursor Tab",
+        "title": "Request Suggestion"
+      },
+      {
+        "command": "cursorTab.accept",
+        "category": "Cursor Tab",
+        "title": "Go to or Accept Next Edit"
+      },
+      {
+        "command": "cursorTab.dismiss",
+        "category": "Cursor Tab",
+        "title": "Dismiss Suggestion"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "tab",
+        "command": "cursorTab.accept",
+        "when": "cursorTab.pending && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus"
+      },
+      {
+        "key": "escape",
+        "command": "cursorTab.dismiss",
+        "when": "cursorTab.pending && editorTextFocus"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "package": "npm run build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.27.0",
+    "typescript": "~5.9.3"
+  }
+}

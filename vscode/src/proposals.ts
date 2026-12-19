@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import * as vs from 'vscode';
 import { ElevationCancelled, ProductChanged, ProductPathError, StagingChanged } from './elevation';
 import { grant, inspectProduct, proposals } from './product';
@@ -39,6 +41,21 @@ function failureReason(error: unknown) {
     return error instanceof Error ? error.message : String(error);
 }
 
+async function claimReminder(context: vs.ExtensionContext) {
+    // Desktop log paths share <launch>/windowN/exthost/<extension> across window reloads.
+    // An exclusive marker in the launch directory is rotated with VS Code's logs.
+    const host = dirname(context.logUri.fsPath);
+    const window = dirname(host);
+    if (!/^exthost\d*$/i.test(basename(host)) || !/^window\d+$/i.test(basename(window))) return false;
+    try {
+        await writeFile(join(dirname(window), 'issacy.cursor-tab.proposed-api'), '', { flag: 'wx' });
+        return true;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') console.warn('Cursor Tab: Could not claim Proposed API reminder', error);
+        return false;
+    }
+}
+
 export function registerProposals(context: vs.ExtensionContext) {
     const missing = proposals.filter(name => !hasApi(context, name));
     const settings = () => vs.workspace.getConfiguration('cursorTab');
@@ -51,6 +68,7 @@ export function registerProposals(context: vs.ExtensionContext) {
         }
         prompting = true;
         try {
+            if (!manual && !await claimReminder(context)) return;
             const plan = await inspectProduct(vs.env.appRoot);
             if (plan.configured) {
                 await promptForRestart();
@@ -78,5 +96,15 @@ export function registerProposals(context: vs.ExtensionContext) {
         }
     }
     context.subscriptions.push(vs.commands.registerCommand('cursorTab.enableProposedApi', () => prompt(true)));
-    if (missing.length && settings().get('remindProposedApi', true)) void prompt(false);
+    if (!missing.length || !settings().get('remindProposedApi', true)) return;
+    if (vs.window.state.focused) {
+        void prompt(false);
+    } else {
+        const listener = vs.window.onDidChangeWindowState(state => {
+            if (!state.focused) return;
+            listener.dispose();
+            if (settings().get('remindProposedApi', true)) return prompt(false);
+        });
+        context.subscriptions.push(listener);
+    }
 }

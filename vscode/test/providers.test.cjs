@@ -52,7 +52,9 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
         return {appendLine:line=>state.output.push(line),show(){state.shown=true},dispose(){}}
       },
       activeTerminal:terminal,activeTextEditor:{document:{uri:{scheme:'file'},lineCount:1,lineAt:()=>({range:{end:{line:0,character:0}}}),offsetAt:()=>0}},
-      showWarningMessage:async()=> 'Enable',showInformationMessage(){},showErrorMessage(){},
+      state:{focused:host.focused??true},
+      onDidChangeWindowState:fn=>{state.windowState=fn;return {dispose(){state.windowState=undefined}}},
+      showWarningMessage:host.warn??(async()=> 'Enable'),showInformationMessage(){},showErrorMessage(){},
       createTextEditorDecorationType:event,createStatusBarItem:()=> (state.status={show(){}}),
       onDidChangeActiveTerminal:event,onDidCloseTerminal:event,
       onDidChangeActiveTextEditor:fn=>{state.activateEditor=fn;return event()},
@@ -120,7 +122,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
   state.secrets={get:async()=>credential,onDidChange:changes.event,
     store:async(_,value)=>state.setCredential(value),delete:async()=>state.setCredential(undefined)}
   await mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:state.subscriptions=[],extension:{packageJSON:{version:require('../package.json').version,enabledApiProposals:grants}},
-    secrets:state.secrets})
+    logUri:{fsPath:host.log},secrets:state.secrets})
   state.command = key=>state.commands['cursorTab.'+key]()
   state.request = line=>state.provider.provideTerminalCompletions(terminal,
     {commandLine:line,cursorIndex:line.length},{isCancellationRequested:false,onCancellationRequested:event})
@@ -161,6 +163,40 @@ test('native terminal is independent and cancels on replacement and toggle off',
   assert.deepEqual(await pending,[])
   assert.equal(s.provider,undefined)
   assert.deepEqual(s.sent,[{relativeWorkspacePath:'terminal.ps1',contents:'git lo',cursorPosition:{line:0,column:6},languageId:'powershell'}])
+})
+
+test('Proposed API reminder is shared across windows and reloads for one launch',async t=>{
+  const fs=require('node:fs/promises')
+  const {join}=require('node:path')
+  const root=await fs.mkdtemp(join(__dirname,'../build/reminder-'))
+  t.after(()=>fs.rm(root,{recursive:true,force:true}))
+  await fs.writeFile(join(root,'product.json'),JSON.stringify({nameShort:'Code',applicationName:'code'}))
+  const prompts=[]
+  async function open(id,launch='20261219T203423',focused=false) {
+    const log=join(root,'logs',launch,'window'+id,'exthost','Issacy.cursor-tab')
+    await fs.mkdir(log,{recursive:true})
+    return session([],root,{}, {remindProposedApi:true},{
+      log,focused,warn:async title=>{prompts.push([id,title]);return 'Later'}
+    })
+  }
+  const windows=await Promise.all(Array.from({length:7},(_,i)=>open(i+1)))
+  await Promise.all(windows.map(s=>s.windowState?.({focused:true})))
+  await wait(50)
+  assert.equal(prompts.length,1)
+  assert.match(prompts[0][1],/Enable Proposed API/)
+  const other=prompts[0][0]===1?2:1
+  await windows[other-1].command('enableProposedApi')
+  assert.equal(prompts.length,2)
+  await open(other,undefined,true)
+  const late=await open(8)
+  await late.windowState?.({focused:false})
+  await late.windowState?.({focused:true})
+  await wait(50)
+  assert.equal(prompts.length,2)
+  const next=await open(1,'20261219T213423')
+  assert.equal(prompts.length,2)
+  await next.windowState?.({focused:true})
+  assert.equal(prompts.length,3)
 })
 
 test('restart dialog appears after verified grants and quits only with explicit consent', async t => {

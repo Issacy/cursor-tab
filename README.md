@@ -113,6 +113,8 @@ Rebuild the JS distribution after changing Kotlin. The JVM adapter runs the same
 
 ## Acknowledgements
 
+Thanks to the [Cursor](https://cursor.com/) team for building Cursor Tab. The way Tab lets you accept a suggestion and jump to the next edit inspired this project.
+
 Thanks to these projects for the protocol examples, editor interaction ideas and browser login flow, respectively.
 
 - [neocursor.nvim](https://github.com/teocns/neocursor.nvim)

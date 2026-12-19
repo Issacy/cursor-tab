@@ -115,6 +115,8 @@ Kotlin Multiplatform 核心负责维护文档版本、生成编辑历史、裁�
 
 ## 致谢
 
+感谢 [Cursor](https://cursor.com/) 团队打造了 Cursor Tab。用 Tab 键接受建议、跳到下一处修改的体验，正是这个项目的灵感来源。
+
 感谢以下项目分别提供协议示例、编辑器交互设计参考和浏览器登录流程参考。
 
 - [neocursor.nvim](https://github.com/teocns/neocursor.nvim)

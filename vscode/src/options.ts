@@ -34,7 +34,7 @@ function options(context: vs.ExtensionContext, log: Logging, issue?: string) {
         {
             label: vs.l10n.t('Proposed API reminders'),
             description: state(remind),
-            detail: vs.l10n.t('Prompt at startup when optional permissions are missing.'),
+            detail: vs.l10n.t('Prompt at startup when Proposed API permissions are missing.'),
             run: () => config.update('remindProposedApi', !remind, vs.ConfigurationTarget.Global)
         },
         {

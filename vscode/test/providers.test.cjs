@@ -215,6 +215,7 @@ test('Simplified Chinese covers the manifest and preserves the command IDs',()=>
     assert.ok(en[key])
     assert.match(zh[key],/[\u4e00-\u9fff]/)
   }
+  assert.equal(zh['command.enableProposedApi'],'启用 Proposed API')
   assert.equal(manifest.contributes.commands.length,11)
   for(const cmd of manifest.contributes.commands) {
     assert.equal(cmd.title,'%command.'+cmd.command.slice('cursorTab.'.length)+'%')
@@ -242,6 +243,7 @@ test('Chinese dialogs preserve grant, defer, opt out, and editor and terminal co
   await s.command('enableProposedApi')
   assert.equal(s.config.remindProposedApi,false)
   assert.equal(await fs.readFile(file,'utf8'),initial)
+  assert.equal(events[0][0],'要为 Cursor Tab 启用 Proposed API 吗？')
   assert.deepEqual(events[0].slice(2),['启用','稍后','不再提示'])
   assert.ok(events[0][1].detail.includes(file))
   answer='启用'
@@ -263,7 +265,7 @@ for (const chinese of [false,true]) test('Options in '+(chinese?'zh-cn':'en')+' 
   const s=await session(['inlineCompletionsAdditions','terminalCompletionProvider'],undefined,zh)
   const ui=s.vscode.window
   const off=chinese?'已关闭':'Off',on=chinese?'已开启':'On'
-  const labels=chinese?['编辑器补全','终端补全','排除 Copilot 补全','实验性 API 授权提醒','调试日志']:
+  const labels=chinese?['编辑器补全','终端补全','排除 Copilot 补全','Proposed API 授权提醒','调试日志']:
     ['Editor suggestions','Terminal suggestions','Exclude Copilot suggestions','Proposed API reminders','Debug logging']
   let allow=false, opens=0, prompts=0
   s.vscode.commands.executeCommand=async id=>s.commands[id]?.()

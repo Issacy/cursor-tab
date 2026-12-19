@@ -91,7 +91,7 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
             try {
                 registration = register!(provider, ' ', '-');
             } catch {
-                void window.showWarningMessage(vs.l10n.t('Cursor Tab: Terminal API unavailable. Check proposed API access and restart VS Code.'));
+                void window.showWarningMessage(vs.l10n.t('Cursor Tab: Terminal suggestions unavailable. Check Proposed API access and restart VS Code.'));
             }
         }
     }

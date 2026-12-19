@@ -11,7 +11,7 @@ async function promptForRestart(backup?: string) {
     const quit = { title: vs.l10n.t('Quit VS Code') };
     const later = { title: vs.l10n.t('Later'), isCloseAffordance: true };
     const choice = await vs.window.showInformationMessage(
-        vs.l10n.t('Cursor Tab: Completely quit all VS Code windows to activate the proposed APIs.'),
+        vs.l10n.t('Cursor Tab: Fully restart VS Code to activate Proposed API access.'),
         {
             modal: true,
             detail: vs.l10n.t('The configuration is saved. Choose Quit VS Code to close all windows, then start VS Code again. Reload Window is not enough.') +
@@ -46,7 +46,7 @@ export function registerProposals(context: vs.ExtensionContext) {
     async function prompt(manual: boolean) {
         if (prompting) return;
         if (!missing.length) {
-            if (manual) void vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Both proposed APIs are enabled.'));
+            if (manual) void vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Both Proposed API permissions are enabled.'));
             return;
         }
         prompting = true;
@@ -56,9 +56,9 @@ export function registerProposals(context: vs.ExtensionContext) {
                 await promptForRestart();
                 return;
             }
-            const result = await vs.window.showWarningMessage(vs.l10n.t('Enable proposed APIs for Cursor Tab?'), {
+            const result = await vs.window.showWarningMessage(vs.l10n.t('Enable Proposed API access for Cursor Tab?'), {
                 modal: true,
-                detail: vs.l10n.t('Enable native edit previews, Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without these APIs.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}', plan.path, missing.join(', ')) +
+                detail: vs.l10n.t('Enable native edit previews, Copilot exclusion and optional terminal suggestions. Terminal input sharing stays off until you opt in. Editor suggestions work without Proposed API access.\n\nEnable will back up and update only the Cursor Tab entry in {0}. A full VS Code restart is required.\n\nMissing: {1}', plan.path, missing.join(', ')) +
                     (process.platform === 'win32' ? '\n\n' + vs.l10n.t('Windows may ask for administrator approval to update this file. VS Code will keep its current permissions.') : '')
             }, vs.l10n.t('Enable'), vs.l10n.t('Later'), vs.l10n.t("Don't Ask Again"));
             if (result === vs.l10n.t("Don't Ask Again")) {
@@ -69,7 +69,7 @@ export function registerProposals(context: vs.ExtensionContext) {
             }
         } catch (error) {
             if (error instanceof ElevationCancelled) {
-                void vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Administrator approval was cancelled. You can enable the proposed APIs later.'));
+                void vs.window.showInformationMessage(vs.l10n.t('Cursor Tab: Administrator approval was cancelled. You can enable Proposed API access later.'));
                 return;
             }
             void vs.window.showWarningMessage(vs.l10n.t('Cursor Tab: Could not verify or update VS Code. {0}. You can fully quit VS Code and launch it with code --enable-proposed-api=issacy.cursor-tab.', failureReason(error)));

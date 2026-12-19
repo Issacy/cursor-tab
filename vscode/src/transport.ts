@@ -18,7 +18,7 @@ export class HttpFailure extends Error {
     constructor(readonly status: number) { super('Tab request failed'); }
 }
 
-type Preview = { append(edit: Edit): void; retract(): void; target?(value: CursorTarget): void };
+type Preview = { append(edit: Edit): void; retract(): void; target?(value: CursorTarget, after: number): void };
 type PlanOptions = { editor?: boolean; trace?: Trace };
 
 function rangeIssue({ first, last, missingText }: Candidate) {
@@ -69,6 +69,7 @@ function planTerminalEdits(source: string, items: Candidate[], offset: number, t
 
 function streamPlan(plan: EditorRequest, offset: number, signal: AbortSignal, preview: Preview, trace?: Trace) {
     const edits: Edit[] = [];
+    const editCounts = [0];
     let index = 0, hold = false;
     let rejected: { issue: string; keep: boolean } | undefined;
 
@@ -86,6 +87,8 @@ function streamPlan(plan: EditorRequest, offset: number, signal: AbortSignal, pr
                 if (!final && !keep && edits.length) preview.retract();
                 return;
             }
+            // Unchanged ranges do not consume a Tab.
+            editCounts.push(edits.length + (edit ? 1 : 0));
             if (!edit) continue;
             edits.push(edit);
             // Hold deletions and dependent edits until the stream is validated.
@@ -97,7 +100,10 @@ function streamPlan(plan: EditorRequest, offset: number, signal: AbortSignal, pr
     async function finish(items: Candidate[]) {
         trace?.rangesForPlan(plan.source.lineCount, items);
         const raw = rawInsertion(items, offset, plan.source.eol);
-        if (raw) return raw;
+        if (raw) {
+            editCounts[1] = raw.length;
+            return raw;
+        }
         await advance(items, true);
         if (rejected) {
             trace?.rejected(index, rejected.issue, rejected.keep);
@@ -105,14 +111,14 @@ function streamPlan(plan: EditorRequest, offset: number, signal: AbortSignal, pr
         }
         return edits;
     }
-    return { advance, finish };
+    return { advance, finish, editCounts };
 }
 
 export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace, editor = false,
-    onDone?: (items: Candidate[]) => void | Promise<void>, onTarget?: (target: CursorTarget) => void): Promise<Candidate[]> {
+    onDone?: (items: Candidate[]) => void | Promise<void>, onTarget?: (target: CursorTarget, after: number) => void): Promise<Candidate[]> {
     const edits: Candidate[] = [];
     let current: Candidate | undefined;
-    let target: CursorTarget | undefined;
+    const targets = new Map<number, CursorTarget>();
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let hasText = false, inEdit = false, finished = false, removeEol = false;
     let pending: Buffer = Buffer.alloc(0), total = 0;
@@ -165,12 +171,6 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
             }
             if (flag === 2) { finished = true; continue; }
             trace?.frame(msg);
-            const point = msg.cursorPredictionTarget;
-            if (editor && !target && typeof point?.relativePath === 'string' && point.relativePath &&
-                Number.isSafeInteger(point.lineNumberOneIndexed) && point.lineNumberOneIndexed >= 1) {
-                target = { relativePath: point.relativePath, lineNumberOneIndexed: point.lineNumberOneIndexed,
-                    shouldRetriggerCpp: point.shouldRetriggerCpp === true };
-            }
             if (msg.beginEdit) {
                 if (current || inEdit) reject('nested-edit');
                 inEdit = true;
@@ -194,7 +194,15 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
             if (msg.doneEdit) {
                 if (!current) reject('missing-text');
                 commit(true);
-                if (onDone) await onDone(edits);
+                // Later edits must not be previewed ahead of a pending jump.
+                if (onDone && !targets.size) await onDone(edits);
+            }
+            const point = msg.cursorPredictionTarget;
+            const after = edits.length + (current || inEdit ? 1 : 0);
+            if (editor && !targets.has(after) && typeof point?.relativePath === 'string' && point.relativePath &&
+                Number.isSafeInteger(point.lineNumberOneIndexed) && point.lineNumberOneIndexed >= 1) {
+                targets.set(after, { relativePath: point.relativePath, lineNumberOneIndexed: point.lineNumberOneIndexed,
+                    shouldRetriggerCpp: point.shouldRetriggerCpp === true });
             }
         }
         if (trace) trace.stage = 'stream';
@@ -204,7 +212,7 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     if (inEdit) reject('unclosed-edit');
     if (!finished) reject('missing-end');
     commit();
-    if (target) onTarget?.(target);
+    for (const [after, target] of targets) onTarget?.(target, after);
     return edits;
 }
 
@@ -251,7 +259,8 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
         });
         stream.end(Buffer.concat([head, data]));
         if (trace) trace.stage = 'stream';
-        const edits = await decode(stream, trace, editor, plan?.advance, preview?.target);
+        const targets: { value: CursorTarget; after: number }[] = [];
+        const edits = await decode(stream, trace, editor, plan?.advance, (value, after) => targets.push({ value, after }));
         signal.throwIfAborted();
         if (trace) {
             trace.stage = 'plan';
@@ -260,6 +269,10 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
         }
         const result = plan ? await plan.finish(edits) : planTerminalEdits(contents, edits, doc.offset, trace);
         signal.throwIfAborted();
+        for (const { value, after } of targets) {
+            const count = plan?.editCounts[after];
+            if (count !== undefined) preview?.target?.(value, count);
+        }
         trace?.planned(result);
         if (trace) {
             trace.edits = result.length;

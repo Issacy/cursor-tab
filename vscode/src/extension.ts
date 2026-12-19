@@ -27,11 +27,11 @@ type Debounce = {
 type Batch = {
     sent?: boolean;
     typedPrefix?: string;
-    target?: CursorTarget;
+    targets: { value: CursorTarget; after: number }[];
     paths?: string[];
     originalLine: number;
-    originalLines: number;
-    editLine?: number;
+    lineCount: number;
+    shifts: { line: number; delta: number }[];
     lintUntil?: number;
     stopWarning?: () => void;
     jump?: { dest: Destination; hide(): void; opening?: boolean };
@@ -50,6 +50,7 @@ type Batch = {
 };
 type Pending = {
     index: number;
+    line: number;
     confirmed?: boolean;
     prefix?: string;
     armed?: boolean;
@@ -331,8 +332,11 @@ export function activate(context: vs.ExtensionContext) {
     async function offerJump(batch: Batch, target: CursorTarget) {
         const { editor, trace, accepted } = batch;
         const stop = watchNavigation(batch);
-        const delta = accepted === 1 && batch.editLine !== undefined && target.lineNumberOneIndexed > batch.editLine + 1
-            ? editor.document.lineCount - batch.originalLines : 0;
+        // Each change is relative to the document after the preceding changes.
+        let delta = 0;
+        for (const shift of batch.shifts) {
+            if (target.lineNumberOneIndexed + delta > shift.line + 1) delta += shift.delta;
+        }
         const dest = await resolveDestination(editor.document, target, batch.controller.signal, batch.paths, delta)
             .catch(() => undefined).finally(stop);
         if (active !== batch) return;
@@ -349,7 +353,8 @@ export function activate(context: vs.ExtensionContext) {
         trace?.event('jump-ready', accepted + 1);
         setContext('pending', true);
         update(label);
-        if (accepted && target.shouldRetriggerCpp && dest.visible) {
+        const resume = dest.document === editor.document && (batch.queue.length || batch.targets.length);
+        if (accepted && target.shouldRetriggerCpp && dest.visible && !resume) {
             void request(dest.visible, 'jump', trace, undefined, { early: { owner: batch, position: dest.position } });
         }
     }
@@ -383,7 +388,10 @@ export function activate(context: vs.ExtensionContext) {
             editor.revealRange(range, vs.TextEditorRevealType.InCenterIfOutsideViewport);
             batch.trace?.event('jump-accepted', batch.accepted + 1);
             batch.jump = undefined;
-            if (batch.early) {
+            if (editor === batch.editor && (batch.queue.length || batch.targets.length)) {
+                batch.anchor = document.offsetAt(position);
+                showNext(batch);
+            } else if (batch.early) {
                 const next = batch.early;
                 batch.early = undefined;
                 next.editor = editor;
@@ -424,18 +432,17 @@ export function activate(context: vs.ExtensionContext) {
             return clear(true, 'editor-changed');
         }
         if (queue.length || batch.done) cache.clear('superseded');
-        if (queue.length) {
+        if (batch.targets.length && batch.targets[0].after <= batch.accepted) {
+            const target = batch.targets.shift()!.value;
+            void offerJump(batch, target).catch(() => {
+                if (active === batch) clear(false, 'failed');
+            });
+        } else if (queue.length) {
             lint = undefined;
             if (batch.accepted) trace?.event('next-queued', batch.accepted + 1);
             batch.first ??= queue[0].start === batch.anchor && queue[0].end === batch.anchor ? 'inline' : 'next-edit';
             update();
             present(batch);
-        } else if (batch.done && batch.target) {
-            const target = batch.target;
-            batch.target = undefined;
-            void offerJump(batch, target).catch(() => {
-                if (active === batch) clear(false, 'failed');
-            });
         } else if (batch.done) {
             active = undefined;
             if (batch.accepted) {
@@ -454,14 +461,13 @@ export function activate(context: vs.ExtensionContext) {
         const edit = queue[0];
         if (!edit || !eligible(editor) || editor !== window.activeTextEditor) return;
         const inline = edit.start === edit.end && edit.start === doc.offsetAt(editor.selection.active);
-        // A distant NES can change lines on either side of the original caret.
-        batch.editLine ??= inline ? batch.originalLine : doc.positionAt(edit.start).line;
+        const line = inline ? editor.selection.active.line : doc.positionAt(edit.start).line;
         let kind: Pending['kind'] = 'ghost';
         if (!inline) {
             const enabled = workspace.getConfiguration('editor', doc).get('inlineSuggest.enabled', true);
             kind = canUseInlineEdits && enabled ? 'edit' : 'decoration';
         }
-        pending = { editor, version: doc.version, queue, kind, trace, index: batch.accepted + 1,
+        pending = { editor, version: doc.version, queue, kind, trace, line, index: batch.accepted + 1,
             prefix: batch.accepted === 0 ? batch.typedPrefix : undefined };
         trace?.presented(kind, pending.index, kind !== 'decoration' && canUseInlineEdits);
         if (inline) {
@@ -555,8 +561,8 @@ export function activate(context: vs.ExtensionContext) {
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeoutMs)]);
         const doc = editor.document, version = doc.version, pos = early?.position ?? editor.selection.active;
-        const batch: Batch = { controller, editor, version, anchor: doc.offsetAt(pos), queue: [],
-            trace, accepted: 0, done: false, originalLine: pos.line, originalLines: doc.lineCount };
+        const batch: Batch = { controller, editor, version, anchor: doc.offsetAt(pos), queue: [], targets: [],
+            trace, accepted: 0, done: false, originalLine: pos.line, lineCount: doc.lineCount, shifts: [] };
         if (early) early.owner.early = batch;
         else {
             active = batch;
@@ -598,8 +604,8 @@ export function activate(context: vs.ExtensionContext) {
                 offset: batch.anchor, prepared,
                 intent: origin === 'jump' ? 'cursor_prediction' : origin === 'lint' ? 'lint_errors' : undefined
             }, token, signal, trace, {
-                target(value) {
-                    if (current() && !signal.aborted) batch.target = value;
+                target(value, after) {
+                    if (current() && !signal.aborted) batch.targets.push({ value, after });
                 },
                 append(edit) {
                     if (!current() || signal.aborted) return;
@@ -711,6 +717,9 @@ export function activate(context: vs.ExtensionContext) {
                     return;
                 }
                 p.trace?.event('edit-matched', p.index);
+                const delta = event.document.lineCount - batch.lineCount;
+                if (delta) batch.shifts.push({ line: p.line, delta });
+                batch.lineCount = event.document.lineCount;
                 batch.queue.shift();
                 batch.accepted++;
                 batch.lintUntil = Date.now() + 2000;

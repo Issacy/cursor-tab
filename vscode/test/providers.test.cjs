@@ -863,6 +863,81 @@ test('cross-file late opens cannot resurrect a dismissed hint or a stale session
   }
 })
 
+test('each segment keeps its first jump and resumes a queued edit before the next jump',async()=>{
+  const s=await crossSession({sourceText:'call\n  next\n  last'})
+  await s.ask(target('main.ts',0),target('main.ts',2),target(),
+    [0,{beginEdit:true,...ranged(2,2,'  xnext')}],target('main.ts',3),target())
+  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:2/)
+  s.frames=[[2,{}]]
+  await s.command('accept')
+  await tick()
+  assert.equal(s.source.selection.active.line,1)
+  assert.equal(s.sent.length,1)
+  assert.equal(s.inline.provideInlineCompletionItems(s.source.document,s.source.selection.active)[0].insertText,'x')
+  s.source.replace(7,0,'x')
+  s.select({textEditor:s.source})
+  await tick()
+  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:3/)
+  assert.equal(s.opens.length,0)
+  await s.command('accept')
+  assert.equal(s.source.selection.active.line,2)
+  assert.equal(s.sent.length,2)
+})
+
+test('queued edits after the first jump suppress duplicate same-file retriggers',async()=>{
+  const s=await crossSession({sourceText:'call\n  next\n  last'})
+  await s.ask([0,ranged(1,1,'calls')],target('main.ts',2,true),target(),
+    [0,ranged(2,2,'  xnext')],target('main.ts',3),target())
+  s.frames=[[2,{}]]
+  s.source.replace(4,0,'s')
+  s.select({textEditor:s.source})
+  await tick()
+  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:2/)
+  await s.command('accept')
+  await tick()
+  assert.equal(s.sent.length,1)
+  assert.equal(s.inline.provideInlineCompletionItems(s.source.document,s.source.selection.active)[0].insertText,'x')
+  s.source.replace(8,0,'x')
+  s.select({textEditor:s.source})
+  await tick()
+  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:3/)
+  await s.command('dismiss')
+  assert.equal(s.sent.length,1)
+  assert.equal(s.opens.length,0)
+})
+
+test('later jump accounts for earlier line shifts but ignores an edit below the destination',async()=>{
+  const s=await crossSession({sourceText:'call\n  destination\n  tail'})
+  await s.ask([0,ranged(1,1,'call\nnew')],target('main.ts',3),
+    [0,ranged(3,3,'  tail\nmore')],target('main.ts',2))
+  s.source.replace(4,0,'\nnew')
+  s.source.selection.active=s.source.document.positionAt(8)
+  s.select({textEditor:s.source})
+  await tick()
+  assert.match(s.status.text,/main\.ts:4/)
+  await s.command('accept')
+  const end=s.source.document.getText().length
+  s.source.replace(end,0,'\nmore')
+  s.source.selection.active=s.source.document.positionAt(end+5)
+  s.select({textEditor:s.source})
+  await tick()
+  assert.match(s.status.text,/main\.ts:3/)
+})
+
+test('first jump after an unchanged edit opens its own file without replaying source edits there',async()=>{
+  const s=await crossSession({sourceText:'call\nnext'})
+  await s.ask([0,ranged(1,1,'call')],target(),target('main.ts',1),
+    [0,ranged(2,2,'next()')],target('main.ts',1))
+  assert.match(JSON.stringify(s.source.marks()),/Tab → lib\/callee\.ts:2/)
+  s.frames=[[2,{}]]
+  await s.command('accept')
+  await tick()
+  assert.equal(s.sent.length,2)
+  assert.equal(s.sent.at(-1).relativeWorkspacePath,'lib/callee.ts')
+  assert.equal(s.source.document.getText(),'call\nnext')
+  assert.equal(s.dest.document.getText(),'head\n  call()')
+})
+
 test('Tab follows adjacent and consecutive targets from whitespace, one request per explicit jump',async()=>{
   const s=await crossSession({sourceText:'    \n  next\n  last'})
   await s.ask(target('main.ts',2))

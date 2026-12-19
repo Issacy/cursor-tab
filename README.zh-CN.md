@@ -8,19 +8,76 @@
 
 *这是 VS Code 原生编辑预览的实测截图，使用模拟建议。该预览需要启用可选的实验性 API。*
 
+## 安装与更新
+
+请使用 VS Code 1.100 或更高版本的桌面版。使用远程工作区时，只需在本机安装 Cursor Tab 并登录。编辑远程文件或使用远程终端补全时，插件仍使用本机的登录凭据和网络发送请求。
+
+### 手动安装
+
+从[最新版本](https://github.com/Issacy/cursor-tab/releases/latest)的 Assets 下载 `.vsix` 文件，在扩展视图中选择 **… → 从 VSIX 安装…**，选中下载的文件。升级时重复以上操作。
+
+### 通过 VSIX Manager 安装
+
+安装 [VSIX Manager](https://marketplace.visualstudio.com/items?itemName=zokugun.vsix-manager)，将以下配置合并到用户 `settings.json`。如果已有 `vsix.extensions` 数组，请在其中追加这一项，保留其他条目。同步时，列表中遗漏的已接管扩展可能会被卸载。
+
+```json
+{
+  "vsix.extensions": ["github:Issacy/cursor-tab"],
+  "vsix.restart.mode": "reload-windows"
+}
+```
+
+- **首次安装** — 按 F1，运行 **VSIX Manager: Synchronize extensions**，通过[内置 GitHub 源](https://github.com/zokugun/vscode-vsix-manager#github)安装最新发布版。
+- **后续更新** — 运行 **VSIX Manager: Update only installed extensions**。仅添加上述配置不会定时检查更新。
+
+**为什么建议重载窗口？** 在 VS Code 1.151.0 中，覆盖安装 VSIX 后仅选择「重新启动扩展」，命令名称可能仍显示为英文。上面的 `vsix.restart.mode` 是可选项，适用于所有由 VSIX Manager 管理的扩展。设为 `reload-windows` 后，管理器在判断需要重启时会重载窗口。
+
+同步前的确认框只提示可能重载，点确认后窗口没有刷新也属正常。若命令语言仍不对，按 F1 运行 **Developer: Reload Window**（开发人员: 重新加载窗口）。
+
+<details>
+<summary>已手动安装 Cursor Tab，如何让 VSIX Manager 接管？</summary>
+
+VSIX Manager 0.13.0 接管时按扩展 ID 匹配本机安装。GitHub 条目写的是仓库名，直接同步可能仍显示 `unmanaged`。
+
+1. 在 `vsix.extensions` 中，暂时将 Cursor Tab 这一项写成 `"Issacy.cursor-tab"`，保存设置。
+2. 运行 **VSIX Manager: Adopt unmanaged extensions**。核对弹窗中的扩展列表，确认包含 `Issacy.cursor-tab` 后再同意接管。
+3. 将这一项改回 `"github:Issacy/cursor-tab"`，保存后运行 **VSIX Manager: Update only installed extensions**，从 GitHub Releases 检查更新。
+
+</details>
+
+<details>
+<summary>GitHub 返回 403 (rate limit exceeded) 怎么办？</summary>
+
+[GitHub REST API 的匿名额度](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)为每个公网出口 IP 每小时 60 次请求。共用代理或 VPN 的用户会共享这份额度。可以等待额度重置、手动安装，或使用令牌认证，通常每个账号每小时可请求 5,000 次。
+
+1. 创建[细粒度个人访问令牌](https://github.com/settings/personal-access-tokens/new)，只需公开仓库的只读权限。在每台机器上将令牌保存为用户环境变量 `VSIX_GITHUB_TOKEN`，避免把令牌写进 `settings.json`。
+2. 完全退出并重新启动 VS Code，让扩展读取新的环境变量。VSIX Manager 0.13.0 不会自动使用 VS Code 已登录的 GitHub 账号。读不到环境变量时，请求仍会走匿名额度。
+3. 将下面的源合并到 `vsix.sources`，把 `vsix.extensions` 中的 `github:Issacy/cursor-tab` 改为 `gh:Issacy/cursor-tab`，然后重试安装或更新命令。
+
+```json
+{
+  "vsix.sources": {
+    "gh": {
+      "type": "github",
+      "token": "env:VSIX_GITHUB_TOKEN"
+    }
+  },
+  "vsix.extensions": ["gh:Issacy/cursor-tab"]
+}
+```
+
+</details>
+
 ## 快速开始
 
 **启用前请注意**，编辑器请求会将**当前文件的内容（包括未保存的修改）**、文件路径、语言和光标位置发给 Cursor。小文件发送全文，大文件的裁剪规则见下文。请求还可能包含近期编辑（包括已删除的内容）、错误诊断和其他文件的可见片段。编辑器补全默认关闭。开启后对所有受信任的窗口生效，包括远程和虚拟工作区。处理敏感代码前请先关闭补全。
 
-1. 下载 [最新版本的 VSIX](https://github.com/Issacy/cursor-tab/releases/latest)。在 VS Code 1.100 或更高版本的桌面版中，打开扩展视图，选择 **… → 从 VSIX 安装…**。
-2. 在受信任的窗口中打开文件或新建文档。首次启动时可以跳过实验性 API 授权，编辑器补全仍然可用。授权前请先阅读[可选的 VS Code API](#可选的-vs-code-api)。
-3. 按 F1，运行 **Cursor Tab: 通过浏览器登录**，在浏览器中批准登录。
-4. 如果状态栏显示「已关闭」，点击它，阅读提示并确认启用编辑器补全。如果已经显示「已开启」，可以直接开始输入。
-5. 确认 VS Code 已启用行内建议。输入几个字符后停顿 250 毫秒，或运行 **Cursor Tab: 请求补全**。
+1. 在受信任的窗口中打开文件或新建文档。首次启动时可以跳过实验性 API 授权，编辑器补全仍然可用。授权前请先阅读[可选的 VS Code API](#可选的-vs-code-api)。
+2. 按 F1，运行 **Cursor Tab: 通过浏览器登录**，在浏览器中批准登录。
+3. 如果状态栏显示「已关闭」，点击它，阅读提示并确认启用编辑器补全。如果已经显示「已开启」，可以直接开始输入。
+4. 确认 VS Code 已启用行内建议。输入几个字符后停顿 250 毫秒，或运行 **Cursor Tab: 请求补全**。
 
 插件使用非官方协议。即使登录成功，服务端也可能拒绝补全请求。单独打开的文件和未命名文档也能补全，插件使用 VS Code 返回的路径，项目内为相对路径，项目外可能为绝对路径。
-
-**远程工作区**只需在本机安装插件并登录。编辑远程文件或使用远程窗口中的终端补全时，插件仍通过本机网络向 Cursor 发送请求，使用本机保存的登录凭据。
 
 ## 使用补全
 
@@ -72,7 +129,6 @@
 
 ## 常见问题
 
-- **升级后命令名称变成英文**。在 VS Code 1.151.0 中，覆盖安装 VSIX 后选择「重新启动扩展」可能出现这个现象。按 F1，运行 `Developer: Reload Window`（开发人员: 重新加载窗口）。覆盖安装后也可以直接重载窗口。
 - **看不到建议**。检查是否已登录、状态栏是否显示「已开启」，并确认当前窗口受信任。打开调试日志，在编辑器里输入几个字符后停顿一下。手动请求会绕过语言设置。跳过原因只记录在日志里，`result=language` 表示当前语言未开启自动补全，`result=protected-file` 表示命中排除规则，`result=size` 表示超过文件长度上限。如果同时使用多个补全插件，可以先暂停其他插件。
 
 ### 调试日志

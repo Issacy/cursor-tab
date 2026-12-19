@@ -8,19 +8,76 @@ An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline comple
 
 *Native edit preview in VS Code with a simulated suggestion. The preview uses VS Code's optional proposed API.*
 
+## Installation and updates
+
+Use desktop VS Code 1.100 or later. For remote workspaces, install Cursor Tab and sign in on your local machine. Requests use your local credentials and network, even for remote files and terminals.
+
+### Install manually
+
+Download the `.vsix` asset from the [latest release](https://github.com/Issacy/cursor-tab/releases/latest). In the Extensions view, choose **… → Install from VSIX…** and select the file. Repeat to upgrade.
+
+### Install with VSIX Manager
+
+Install [VSIX Manager](https://marketplace.visualstudio.com/items?itemName=zokugun.vsix-manager). Merge the following into your user `settings.json`. If you already use `vsix.extensions`, append the entry and keep the others. Synchronizing can uninstall managed extensions omitted from the list.
+
+```json
+{
+  "vsix.extensions": ["github:Issacy/cursor-tab"],
+  "vsix.restart.mode": "reload-windows"
+}
+```
+
+- **First install** — Press F1 and run **VSIX Manager: Synchronize extensions**. The [built-in GitHub source](https://github.com/zokugun/vscode-vsix-manager#github) finds the latest release.
+- **Later updates** — Run **VSIX Manager: Update only installed extensions**. These settings alone do not schedule updates.
+
+**Why reload the window?** On VS Code 1.151.0, restarting just the extension host after a VSIX upgrade can leave command titles in English. The optional `vsix.restart.mode` setting above tells VSIX Manager to reload the window when it detects a restart is needed. It applies to all managed extensions.
+
+The confirmation prompt only warns that a reload may occur. If command titles still appear in the wrong language, run **Developer: Reload Window** manually.
+
+<details>
+<summary>Already installed Cursor Tab manually?</summary>
+
+VSIX Manager 0.13.0 matches installed extensions by ID during adoption. The GitHub entry identifies a repository, so synchronizing alone can leave Cursor Tab marked as `unmanaged`.
+
+1. Temporarily use `"Issacy.cursor-tab"` as the Cursor Tab entry in `vsix.extensions`. Save the file.
+2. Run **VSIX Manager: Adopt unmanaged extensions**. Review the list and confirm that it includes `Issacy.cursor-tab` before accepting.
+3. Replace that entry with `"github:Issacy/cursor-tab"` and save. Run **VSIX Manager: Update only installed extensions** to check GitHub Releases.
+
+</details>
+
+<details>
+<summary>GitHub returns 403 (rate limit exceeded)</summary>
+
+[GitHub's REST API limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) allow 60 unauthenticated requests per hour per public IP. A shared proxy or VPN can exhaust that quota. You can wait for the reset, install manually, or use a token for the usual authenticated limit of 5,000 requests per hour per account.
+
+1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with read-only access to public repositories. Set it as the user environment variable `VSIX_GITHUB_TOKEN` on each machine. Keep the token out of `settings.json`.
+2. Fully quit VS Code and reopen it to pick up the variable. VSIX Manager 0.13.0 does not automatically use your VS Code GitHub sign-in. If the variable is missing, requests remain anonymous.
+3. Add the source below to `vsix.sources` and replace `github:Issacy/cursor-tab` with `gh:Issacy/cursor-tab` in `vsix.extensions`. Retry the install or update command.
+
+```json
+{
+  "vsix.sources": {
+    "gh": {
+      "type": "github",
+      "token": "env:VSIX_GITHUB_TOKEN"
+    }
+  },
+  "vsix.extensions": ["gh:Issacy/cursor-tab"]
+}
+```
+
+</details>
+
 ## Get started
 
 **What gets sent to Cursor?** Editor requests include **text from the active file, including unsaved changes**, along with the file path, language and cursor position. Smaller files are sent in full. Requests can also include recent edits (including deleted text), diagnostics and visible snippets from other files. See [Data and access](#data-and-access) for the large-file policy. Editor suggestions are off by default. Enabling them covers all trusted windows, including remote and virtual workspaces. Turn them off before editing sensitive code.
 
-1. Download [the VSIX from the latest release](https://github.com/Issacy/cursor-tab/releases/latest). In desktop VS Code 1.100 or later, open the Extensions view and select **… → Install from VSIX…**.
-2. Open a file or create a new document in a trusted window. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
-3. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
-4. If the status bar shows **Off**, click it and confirm to enable editor suggestions. If it already shows **On**, you can start typing.
-5. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 250 ms, or run **Cursor Tab: Request Suggestion**.
+1. Open a file or create a new document in a trusted window. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
+2. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
+3. If the status bar shows **Off**, click it and confirm to enable editor suggestions. If it already shows **On**, you can start typing.
+4. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 250 ms, or run **Cursor Tab: Request Suggestion**.
 
 The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Standalone files and untitled documents work without a workspace folder. VS Code provides a workspace-relative path for project files and may return an absolute path for standalone files.
-
-**Remote workspaces**. Install the extension and sign in on your desktop only. The extension uses your local credentials and network to send requests to Cursor, including when editing remote files or using terminal suggestions in a remote window.
 
 ## Working with suggestions
 
@@ -72,7 +129,6 @@ Browser approval is polled for up to three minutes. The extension keeps the acce
 
 ## Troubleshooting
 
-- **Command titles switch to English after an update.** On VS Code 1.151.0, restarting extensions after a VSIX upgrade can leave command titles in English. Run `Developer: Reload Window` from the Command Palette. You can also reload the window directly after installation.
 - **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the window is trusted. Turn on debug logging, type in the editor and pause. A manual request bypasses the language setting. Skips appear only in the log. Look for `result=language` for a disabled language, `result=protected-file` for a matching exclusion pattern or `result=size` for a document over the limit. Try pausing other completion providers.
 
 ### Debug logging

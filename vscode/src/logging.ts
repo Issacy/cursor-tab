@@ -5,6 +5,7 @@ export type DecodeIssue = 'missing-text' | 'candidate-limit' | 'size-limit' | 'a
     | 'invalid-json' | 'frame-shape' | 'flag-type' | 'server-error' | 'nested-edit' | 'missing-range'
     | 'duplicate-range' | 'range-type' | 'text-type' | 'truncated-frame' | 'unclosed-edit' | 'missing-end';
 
+export type TerminalFilterReason = 'invalid-caret' | 'blank' | 'multiline' | 'control-character' | 'replacement' | 'off-caret';
 export type EditorOrigin = 'auto' | 'manual' | 'continuation' | 'jump' | 'lint';
 export type InputTime = { at: number; generation: number };
 type Origin = EditorOrigin | 'terminal';
@@ -205,7 +206,7 @@ export class Trace {
         this.finish(denied ? 'denied' : 'failed');
     }
 
-    filter(reason: 'invalid-caret' | 'blank' | 'multiline' | 'control-character' | 'multiple-edits' | 'replacement' | 'off-caret'): undefined {
+    filter(reason: TerminalFilterReason): undefined {
         this.detail += ' reason=' + reason;
         return undefined;
     }

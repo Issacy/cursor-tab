@@ -53,5 +53,18 @@ test('terminal suggestions preserve surrounding input and never insert control c
     assert.equal(suggestion(line,[{start:6,end:6,text}]),undefined)
   }
   assert.equal(suggestion(line,[{start:0,end:6,text:'rm'}]),undefined)
-  assert.equal(suggestion(line,[{start:6,end:6,text:'g'},{start:0,end:3,text:'ls'}]),undefined)
+  assert.equal(suggestion(line,[{start:6,end:6,text:'g'},{start:0,end:3,text:'ls'}]).label,'log')
+})
+test('terminal selects only the first valid single-line insertion at the original caret',()=>{
+  const line=snapshot('git lo --all',6,'bash')
+  const ignored=[
+    {start:0,end:3,text:'other'},
+    {start:3,end:3,text:' -v'},
+    {start:6,end:6,text:'g\nnext'},
+    {start:6,end:6,text:'\x1b'},
+    {start:6,end:6,text:'  '}
+  ]
+  assert.equal(suggestion(line,ignored),undefined)
+  const result=suggestion(line,[...ignored,{start:6,end:6,text:'g'},{start:6,end:6,text:'g -p'}])
+  assert.deepEqual(result,{label:'log',replacementRange:[4,6],detail:'Cursor Tab'})
 })

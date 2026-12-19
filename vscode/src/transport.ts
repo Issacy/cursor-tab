@@ -38,7 +38,6 @@ function rawInsertion(items: Candidate[], offset: number, eol: string) {
     }
 }
 
-// Terminal requests have a single command line and no editor mirror.
 export function planEdits(source: string, items: Candidate[], offset: number, { editor, trace }: PlanOptions = {}): Edit[] {
     const plan = new Predictions(source);
     trace?.rangesForPlan(plan.lineCount, items);
@@ -54,6 +53,18 @@ export function planEdits(source: string, items: Candidate[], offset: number, { 
         }
     }
     return plan.edits().map(({ start, end, text }) => ({ start, end, text }));
+}
+
+function planTerminalEdits(source: string, items: Candidate[], offset: number, trace?: Trace): Edit[] {
+    if (items.length <= 1) return planEdits(source, items, offset, { trace });
+    // Only line 1 contains the command. Plan it against the original input so
+    // discarded edits cannot shift the caret or change the replacement range.
+    trace?.rangesForPlan(1, items);
+    return items.flatMap(item => {
+        const implicitCaret = item.first === undefined && item.last === undefined;
+        if (!implicitCaret && (item.first !== 1 || item.last !== 1)) return [];
+        return planEdits(source, [item], offset);
+    });
 }
 
 function streamPlan(plan: EditorRequest, offset: number, signal: AbortSignal, preview: Preview, trace?: Trace) {
@@ -247,7 +258,7 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
             trace.candidates = edits.length;
             trace.emptyText = edits.every(item => !item.text);
         }
-        const result = plan ? await plan.finish(edits) : planEdits(contents, edits, doc.offset, { trace });
+        const result = plan ? await plan.finish(edits) : planTerminalEdits(contents, edits, doc.offset, trace);
         signal.throwIfAborted();
         trace?.planned(result);
         if (trace) {

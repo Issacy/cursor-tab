@@ -1436,6 +1436,25 @@ test('verbose output separates empty responses, filtered edits, errors and inlin
   assert.match(s.output.at(-1),/^env proposed /)
 })
 
+test('terminal isolates the original command from prepend and append edits in either order',async()=>{
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {'terminal.enabled':true,'editor.debounceMs':0})
+  await s.command('toggleLog')
+  const before=ranged(1,0,'prefix')
+  const after=ranged(2,1,'git status')
+  const completion=ranged(1,1,'git log --oneline')
+  const raw={text:'g --oneline',doneEdit:true}
+  for(const edits of [[completion,after],[before,completion],[after,completion,before],[raw,after]]){
+    s.frames=[...edits.map(f=>[0,f]),[2,{}]]
+    assert.deepEqual(await s.request('git lo'),[{label:'log --oneline',replacementRange:[4,6],detail:'Cursor Tab'}])
+    assert.match(s.output.at(-1),/result=terminal-suggestion/)
+    assert.doesNotMatch(s.output.at(-1),/reason=|oneline|prefix|status/)
+  }
+  s.frames=[[0,ranged(1,0,'12345')],[0,ranged(1,1,'Xgit lo')],[2,{}]]
+  assert.deepEqual(await s.request('git lo'),[])
+  s.frames=[[0,ranged(1,1,'git status')],[0,completion],[2,{}]]
+  assert.equal((await s.request('git lo'))[0].label,'log --oneline')
+})
+
 test('terminal logging omits sensitive input and identifies filtered output',async()=>{
   const s=await session(['terminalCompletionProvider'],undefined,{}, {verbose:true})
   await s.command('toggleLog')
@@ -1447,7 +1466,7 @@ test('terminal logging omits sensitive input and identifies filtered output',asy
   assert.match(s.output.at(-1),/terminal result=terminal-filtered .*reason=multiline/)
   for(const [frames,reason] of [
     [[{text:'a\x1b'}],'control-character'], [[{text:' '}],'blank'],
-    [[ranged(1,1,'git status')],'replacement'], [[ranged(1,1,'git loX'),ranged(2,1,'Y')],'multiple-edits']
+    [[ranged(1,1,'git status')],'replacement'], [[ranged(1,1,'git status'),ranged(2,1,'Y')],'replacement']
   ]){
     s.frames=[...frames.map(f=>[0,f]),[2,{}]]
     assert.deepEqual(await s.request('git lo'),[])

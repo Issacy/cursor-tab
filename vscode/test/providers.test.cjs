@@ -837,8 +837,15 @@ test('cross-file delayed stream target wins over continuation after an early acc
   assert.equal(s.payloads.length,1)
   assert.ok(s.source.marks().length)
   s.deferred=false
-  s.frames=[target('main.ts',1),[2,{}]]
+  s.frames=[target('main.ts',1),[0,{text:'new'}],target('main.ts',1),[2,{}]]
   await s.command('accept')
+  await tick()
+  assert.equal(s.payloads.length,2)
+  assert.equal(s.dest.marks().length,0)
+  assert.equal(s.inline.provideInlineCompletionItems(s.dest.document,s.dest.selection.active)[0].insertText,'new')
+  s.dest.replace(7,0,'new')
+  s.dest.selection.active=s.dest.document.positionAt(10)
+  s.select({textEditor:s.dest})
   await tick()
   assert.equal(s.payloads.length,2)
   assert.match(JSON.stringify(s.dest.marks()),/Tab → main\.ts:1/)
@@ -938,21 +945,74 @@ test('first jump after an unchanged edit opens its own file without replaying so
   assert.equal(s.dest.document.getText(),'head\n  call()')
 })
 
-test('Tab follows adjacent and consecutive targets from whitespace, one request per explicit jump',async()=>{
+test('Tab allows adjacent jumps but stops when the follow-up only has more jumps',async()=>{
   const s=await crossSession({sourceText:'    \n  next\n  last'})
   await s.ask(target('main.ts',2))
   assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:2/)
-  s.frames=[target('main.ts',3),[2,{}]]
+  s.frames=[target('main.ts',3),target(),[2,{}]]
   await s.command('accept')
   await tick()
   assert.equal(s.source.selection.active.line,1)
-  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:3/)
+  assert.equal(s.source.marks().length,0)
+  assert.equal(s.keys['cursorTab.pending'],false)
+  assert.equal(s.opens.length,0)
   assert.equal(s.sent.length,2)
+  assert.equal(s.source.document.getText(),'    \n  next\n  last')
+  await s.ask(target('main.ts',3))
+  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:3/)
+})
+
+test('Tab skips jumps around unchanged ranges and resumes navigation after a real edit',async()=>{
+  for(const followup of [false,true]){
+    const s=await crossSession({sourceText:'call\n  next\n  last'})
+    const tail=[[0,ranged(1,1,'call')],target(),target('main.ts',1),
+      [0,ranged(2,2,'  xnext')],target('main.ts',3)]
+    await s.ask(target('main.ts',2),...(followup?[]:tail))
+    s.frames=followup?[target(),...tail,[2,{}]]:[[2,{}]]
+    await s.command('accept')
+    await tick()
+    assert.equal(s.source.selection.active.line,1)
+    assert.equal(s.opens.length,0)
+    assert.equal(s.inline.provideInlineCompletionItems(s.source.document,s.source.selection.active)[0].insertText,'x')
+    s.source.replace(7,0,'x')
+    s.select({textEditor:s.source})
+    await tick()
+    assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:3/)
+    assert.equal(s.sent.length,followup?2:1)
+  }
+})
+
+test('accepting the edit after skipped jumps runs the normal NES continuation once',async()=>{
+  const s=await crossSession({sourceText:'call\n  next'})
+  await s.ask(target('main.ts',2))
+  s.frames=[target(),target('main.ts',1),[0,ranged(2,2,'  xnext')],[2,{}]]
+  await s.command('accept')
+  await tick()
+  assert.equal(s.sent.length,2)
+  assert.equal(s.payloads[1].cppIntentInfo.source,'cursor_prediction')
+  assert.equal(s.inline.provideInlineCompletionItems(s.source.document,s.source.selection.active)[0].insertText,'x')
+  s.frames=[[0,{text:'more'}],[2,{}]]
+  s.source.replace(7,0,'x')
+  s.select({textEditor:s.source})
+  await tick()
+  assert.equal(s.sent.length,3)
+  assert.equal(s.sent[2].contents,'call\n  xnext')
+  assert.equal(s.output.filter(x=>x.includes('continuation start')).length,1)
+  assert.equal(s.inline.provideInlineCompletionItems(s.source.document,s.source.selection.active)[0].insertText,'more')
+})
+
+test('a prefetched cross-file prediction skips another jump and keeps the insertion',async()=>{
+  const s=await crossSession({split:true})
+  await s.ask([0,{text:'s'}],target('lib/callee.ts',2,true))
+  s.frames=[target('main.ts',1),[0,{text:'new'}],[2,{}]]
+  s.source.replace(4,0,'s')
+  s.select({textEditor:s.source})
+  await tick()
   s.frames=[[2,{}]]
   await s.command('accept')
-  assert.equal(s.source.selection.active.line,2)
-  assert.equal(s.sent.length,3)
-  assert.equal(s.source.document.getText(),'    \n  next\n  last')
+  await tick()
+  assert.equal(s.sent.length,2)
+  assert.equal(s.inline.provideInlineCompletionItems(s.dest.document,s.dest.selection.active)[0].insertText,'new')
 })
 
 test('cross-file skips invalid, excluded and missing targets, keeps continuation',async()=>{

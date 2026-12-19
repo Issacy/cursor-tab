@@ -27,11 +27,11 @@ type Debounce = {
 type Batch = {
     sent?: boolean;
     typedPrefix?: string;
-    targets: { value: CursorTarget; after: number }[];
+    targets?: { value: CursorTarget; after: number }[];
     paths?: string[];
     originalLine: number;
     lineCount: number;
-    shifts: { line: number; delta: number }[];
+    shifts?: { line: number; delta: number }[];
     lintUntil?: number;
     stopWarning?: () => void;
     jump?: { dest: Destination; hide(): void; opening?: boolean };
@@ -334,8 +334,10 @@ export function activate(context: vs.ExtensionContext) {
         const stop = watchNavigation(batch);
         // Each change is relative to the document after the preceding changes.
         let delta = 0;
-        for (const shift of batch.shifts) {
-            if (target.lineNumberOneIndexed + delta > shift.line + 1) delta += shift.delta;
+        if (batch.shifts) {
+            for (const shift of batch.shifts) {
+                if (target.lineNumberOneIndexed + delta > shift.line + 1) delta += shift.delta;
+            }
         }
         const dest = await resolveDestination(editor.document, target, batch.controller.signal, batch.paths, delta)
             .catch(() => undefined).finally(stop);
@@ -353,7 +355,7 @@ export function activate(context: vs.ExtensionContext) {
         trace?.event('jump-ready', accepted + 1);
         setContext('pending', true);
         update(label);
-        const resume = dest.document === editor.document && (batch.queue.length || batch.targets.length);
+        const resume = dest.document === editor.document && batch.queue.length;
         if (accepted && target.shouldRetriggerCpp && dest.visible && !resume) {
             void request(dest.visible, 'jump', trace, undefined, { early: { owner: batch, position: dest.position } });
         }
@@ -388,7 +390,7 @@ export function activate(context: vs.ExtensionContext) {
             editor.revealRange(range, vs.TextEditorRevealType.InCenterIfOutsideViewport);
             batch.trace?.event('jump-accepted', batch.accepted + 1);
             batch.jump = undefined;
-            if (editor === batch.editor && (batch.queue.length || batch.targets.length)) {
+            if (editor === batch.editor && batch.queue.length) {
                 batch.anchor = document.offsetAt(position);
                 showNext(batch);
             } else if (batch.early) {
@@ -432,7 +434,7 @@ export function activate(context: vs.ExtensionContext) {
             return clear(true, 'editor-changed');
         }
         if (queue.length || batch.done) cache.clear('superseded');
-        if (batch.targets.length && batch.targets[0].after <= batch.accepted) {
+        if (batch.targets?.length && batch.targets[0].after <= batch.accepted) {
             const target = batch.targets.shift()!.value;
             void offerJump(batch, target).catch(() => {
                 if (active === batch) clear(false, 'failed');
@@ -561,8 +563,8 @@ export function activate(context: vs.ExtensionContext) {
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeoutMs)]);
         const doc = editor.document, version = doc.version, pos = early?.position ?? editor.selection.active;
-        const batch: Batch = { controller, editor, version, anchor: doc.offsetAt(pos), queue: [], targets: [],
-            trace, accepted: 0, done: false, originalLine: pos.line, lineCount: doc.lineCount, shifts: [] };
+        const batch: Batch = { controller, editor, version, anchor: doc.offsetAt(pos), queue: [],
+            trace, accepted: 0, done: false, originalLine: pos.line, lineCount: doc.lineCount };
         if (early) early.owner.early = batch;
         else {
             active = batch;
@@ -605,7 +607,7 @@ export function activate(context: vs.ExtensionContext) {
                 intent: origin === 'jump' ? 'cursor_prediction' : origin === 'lint' ? 'lint_errors' : undefined
             }, token, signal, trace, {
                 target(value, after) {
-                    if (current() && !signal.aborted) batch.targets.push({ value, after });
+                    if (current() && !signal.aborted) (batch.targets ??= []).push({ value, after });
                 },
                 append(edit) {
                     if (!current() || signal.aborted) return;
@@ -718,7 +720,7 @@ export function activate(context: vs.ExtensionContext) {
                 }
                 p.trace?.event('edit-matched', p.index);
                 const delta = event.document.lineCount - batch.lineCount;
-                if (delta) batch.shifts.push({ line: p.line, delta });
+                if (delta) (batch.shifts ??= []).push({ line: p.line, delta });
                 batch.lineCount = event.document.lineCount;
                 batch.queue.shift();
                 batch.accepted++;

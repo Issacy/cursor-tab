@@ -115,10 +115,11 @@ function streamPlan(plan: EditorRequest, offset: number, signal: AbortSignal, pr
 }
 
 export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace, editor = false,
-    onDone?: (items: Candidate[]) => void | Promise<void>, onTarget?: (target: CursorTarget, after: number) => void): Promise<Candidate[]> {
+    onDone?: (items: Candidate[]) => void | Promise<void>, onTarget?: (target: CursorTarget, after: number) => void,
+    afterJump = false): Promise<Candidate[]> {
     const edits: Candidate[] = [];
     let current: Candidate | undefined;
-    const targets = new Map<number, CursorTarget>();
+    let targets: Map<number, CursorTarget> | undefined;
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let hasText = false, inEdit = false, finished = false, removeEol = false;
     let pending: Buffer = Buffer.alloc(0), total = 0;
@@ -195,12 +196,16 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
                 if (!current) reject('missing-text');
                 commit(true);
                 // Later edits must not be previewed ahead of a pending jump.
-                if (onDone && !targets.size) await onDone(edits);
+                if (onDone && !targets) await onDone(edits);
             }
             const point = msg.cursorPredictionTarget;
+            if (!editor || !point) continue;
             const after = edits.length + (current || inEdit ? 1 : 0);
-            if (editor && !targets.has(after) && typeof point?.relativePath === 'string' && point.relativePath &&
+            // A leading jump on a follow-up must not hold back a streaming edit.
+            if ((afterJump && after === 0) || targets?.has(after)) continue;
+            if (typeof point.relativePath === 'string' && point.relativePath &&
                 Number.isSafeInteger(point.lineNumberOneIndexed) && point.lineNumberOneIndexed >= 1) {
+                targets ??= new Map();
                 targets.set(after, { relativePath: point.relativePath, lineNumberOneIndexed: point.lineNumberOneIndexed,
                     shouldRetriggerCpp: point.shouldRetriggerCpp === true });
             }
@@ -212,7 +217,9 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
     if (inEdit) reject('unclosed-edit');
     if (!finished) reject('missing-end');
     commit();
-    for (const [after, target] of targets) onTarget?.(target, after);
+    if (targets && onTarget) {
+        for (const [after, target] of targets) onTarget(target, after);
+    }
     return edits;
 }
 
@@ -259,8 +266,11 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
         });
         stream.end(Buffer.concat([head, data]));
         if (trace) trace.stage = 'stream';
-        const targets: { value: CursorTarget; after: number }[] = [];
-        const edits = await decode(stream, trace, editor, plan?.advance, (value, after) => targets.push({ value, after }));
+        const afterJump = doc.intent === 'cursor_prediction';
+        let targets: { value: CursorTarget; after: number }[] | undefined;
+        const edits = await decode(stream, trace, editor, plan?.advance, (value, after) => {
+            (targets ??= []).push({ value, after });
+        }, afterJump);
         signal.throwIfAborted();
         if (trace) {
             trace.stage = 'plan';
@@ -269,9 +279,15 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
         }
         const result = plan ? await plan.finish(edits) : planTerminalEdits(contents, edits, doc.offset, trace);
         signal.throwIfAborted();
-        for (const { value, after } of targets) {
-            const count = plan?.editCounts[after];
-            if (count !== undefined) preview?.target?.(value, count);
+        if (targets && plan) {
+            // Only a real edit can separate two jumps. Unchanged ranges do not count.
+            let lastJump = afterJump ? 0 : -1;
+            for (const { value, after } of targets) {
+                const count = plan.editCounts[after];
+                if (count === undefined || count <= lastJump) continue;
+                preview?.target?.(value, count);
+                lastJump = count;
+            }
         }
         trace?.planned(result);
         if (trace) {

@@ -58,8 +58,9 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
       onDidChangeActiveTextEditor:fn=>{state.activateEditor=fn;return event()},
       onDidChangeVisibleTextEditors:fn=>{state.visible=fn;return event()},
       onDidChangeTextEditorVisibleRanges:fn=>{state.scroll=fn;return event()},visibleTextEditors:[],onDidChangeTextEditorSelection:fn=>{state.select=fn;return event()},
-      registerTerminalCompletionProvider(provider){
+      registerTerminalCompletionProvider(provider,...triggers){
         state.provider=provider
+        state.terminalTriggers=triggers
         return {dispose(){state.provider=undefined}}
       }
     },
@@ -147,6 +148,7 @@ test('native terminal is independent and cancels on replacement and toggle off',
   const s=await session(['terminalCompletionProvider'])
   assert.equal(s.provider,undefined)
   await s.command('toggleTerminal')
+  assert.deepEqual(s.terminalTriggers,[])
   assert.deepEqual(await s.request('git lo\nnext'),[])
   const old=s.request('git st')
   const result=await s.request('git lo')

@@ -13,7 +13,7 @@ type TerminalProvider = {
         cancel: vs.CancellationToken): Promise<NonNullable<ReturnType<typeof suggestion>>[]>;
 };
 
-type Register = (provider: TerminalProvider, ...triggers: string[]) => vs.Disposable;
+type Register = (provider: TerminalProvider) => vs.Disposable;
 
 export function registerTerminal(context: vs.ExtensionContext, readToken: () => Promise<string | undefined>, denied: () => void, log: Logging,
     sessionSignal: () => AbortSignal, connections: Connections) {
@@ -92,7 +92,7 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
         if (!supported || !enabled() || !workspace.isTrusted || paused) return disposeProvider();
         if (!registration) {
             try {
-                registration = register!(provider, ' ', '-');
+                registration = register!(provider);
             } catch {
                 void window.showWarningMessage(vs.l10n.t('Cursor Tab: Terminal suggestions unavailable. Check Proposed API access and restart VS Code.'));
             }

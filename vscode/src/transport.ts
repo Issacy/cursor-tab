@@ -7,7 +7,7 @@ import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-t
 export type CursorTarget = { relativePath: string; lineNumberOneIndexed: number; shouldRetriggerCpp: boolean };
 type Candidate = { text: string; first?: number; last?: number; missingText?: boolean };
 export type Edit = { start: number; end: number; text: string };
-export type Snapshot = { path: string; language: string; text: string; line: number; column: number; offset: number; context?: RequestContext; cursorPrediction?: boolean };
+export type Snapshot = { path: string; language: string; text: string; line: number; column: number; offset: number; context?: RequestContext; limits?: { threshold: number; radius: number }; intent?: 'cursor_prediction' | 'lint_errors' };
 export class TabDenied extends Error {}
 
 const maxBytes = 1024 * 1024;
@@ -89,7 +89,9 @@ function planner(source: string, offset: number, { editor, trace }: PlanOptions,
         }
         return edits;
     }
-    return { advance, finish, requestText: (line: number) => plan.requestText(line) };
+    return { advance, finish, requestText(line: number, limits: Snapshot['limits']) {
+        return plan.requestText(line, limits?.threshold ?? 50_000, limits?.radius ?? 300);
+    } };
 }
 
 export function planEdits(source: string, candidates: Candidate[], offset: number, options: PlanOptions = {}): Edit[] {
@@ -201,7 +203,7 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
     signal.throwIfAborted();
     const editor = !!preview;
     const plan = planner(doc.text, doc.offset, { editor, trace }, preview);
-    const contents = editor ? plan.requestText(doc.line) : doc.text;
+    const contents = editor ? plan.requestText(doc.line, doc.limits) : doc.text;
     trace?.snapshot(doc.line, doc.column, doc.text, contents.length);
     if (editor && doc.context) {
         const { fileDiffHistories, linterErrors, additionalFiles } = doc.context;
@@ -210,7 +212,7 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
     }
     const data = Buffer.from(JSON.stringify({
         ...(editor ? doc.context : undefined),
-        cppIntentInfo: editor && doc.cursorPrediction ? { source: 'cursor_prediction' } : undefined,
+        cppIntentInfo: editor && doc.intent ? { source: doc.intent } : undefined,
         currentFile: {
             relativeWorkspacePath: doc.path, contents, languageId: doc.language,
             cursorPosition: { line: doc.line, column: doc.column }

@@ -1,13 +1,14 @@
+import { fileLimits } from './limits';
 import * as vs from 'vscode';
 
 export type DecodeIssue = 'missing-text' | 'candidate-limit' | 'size-limit' | 'after-end' | 'frame-flag'
     | 'invalid-json' | 'frame-shape' | 'flag-type' | 'server-error' | 'nested-edit' | 'missing-range'
     | 'duplicate-range' | 'range-type' | 'text-type' | 'truncated-frame' | 'unclosed-edit' | 'missing-end';
 
-export type EditorOrigin = 'auto' | 'manual' | 'continuation' | 'jump';
+export type EditorOrigin = 'auto' | 'manual' | 'continuation' | 'jump' | 'lint';
 export type InputTime = { at: number; generation: number };
 type Origin = EditorOrigin | 'terminal';
-type Outcome = 'cancelled' | 'stale' | 'timeout' | 'denied' | 'failed' | 'inline' | 'next-edit'
+type Outcome = 'queued' | 'cancelled' | 'stale' | 'timeout' | 'denied' | 'failed' | 'inline' | 'next-edit'
     | 'terminal-suggestion' | 'terminal-filtered' | 'no-frames' | 'no-text' | 'cursor-only'
     | 'empty-text' | 'unchanged' | 'disabled' | 'untrusted' | 'selection' | 'checking' | 'signed-out' | 'unavailable'
     | 'language' | 'protected-file' | 'size' | 'inactive' | 'terminal-input' | 'undo-redo' | 'multi-change' | 'provider-disabled' | 'paused';
@@ -217,7 +218,7 @@ export class Trace {
         }
         if (outcome === 'size' && doc) {
             const chars = doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end);
-            const limit = vs.workspace.getConfiguration('cursorTab').get('editor.maxFileChars', 5_000_000);
+            const limit = fileLimits().limit;
             this.detail = ' setting=cursorTab.editor.maxFileChars chars=' + chars + ' limit=' + Number(limit);
         }
         if (outcome === 'protected-file') this.detail = ' setting=cursorTab.editor.excludeGlobs';

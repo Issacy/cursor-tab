@@ -55,6 +55,10 @@ function errors(doc: vs.TextDocument) {
         [d.range.start, d.range.end].every(p => p.line + 1 < 100000 && p.character + 1 < 10000));
 }
 
+export function nearbyErrorKeys(doc: vs.TextDocument, line: number) {
+    return errors(doc).filter(d => Math.abs(d.range.start.line - line) <= 1).map(diagnosticKey);
+}
+
 function diagnostic(d: vs.Diagnostic) {
     return {
         message: d.message, source: d.source, severity: 1, range: wireRange(d.range),
@@ -216,9 +220,12 @@ export class EditorContext {
         this.recent = keys.length ? { document: doc, at: Date.now(), keys } : undefined;
     }
 
-    private diagnostics(doc: vs.TextDocument) {
+    private diagnostics(doc: vs.TextDocument, priority?: ReadonlySet<string>) {
         const live = errors(doc);
-        const selected = new Map(live.slice(0, 10).map(d => [diagnosticKey(d), d]));
+        // Preserve the diagnostic budget but include the errors that triggered this retry.
+        const ordered = priority ? [...live.filter(d => priority.has(diagnosticKey(d))),
+            ...live.filter(d => !priority.has(diagnosticKey(d)))] : live;
+        const selected = new Map(ordered.slice(0, 10).map(d => [diagnosticKey(d), d]));
         const recent = this.recent;
         if (recent?.document === doc && recent.at > Date.now() - 20000) {
             const unresolved = new Map(live.map(d => [diagnosticKey(d), d]));
@@ -251,14 +258,14 @@ export class EditorContext {
         return [...recent.sort((a, b) => a.lastViewedAt! - b.lastViewedAt!), ...open];
     }
 
-    collect(editor: vs.TextEditor) {
+    collect(editor: vs.TextEditor, priority?: ReadonlySet<string>) {
         this.observe(editor);
         return {
             additionalFiles: this.additional(editor),
             fileDiffHistories: this.history.snapshot().map(g => ({
                 fileName: g.fileName, diffHistory: g.diffHistory, diffHistoryTimestamps: []
             })),
-            linterErrors: this.diagnostics(editor.document)
+            linterErrors: this.diagnostics(editor.document, priority)
         };
     }
 }

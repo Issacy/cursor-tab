@@ -13,7 +13,17 @@ function normalize(path: string) {
     return path.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
 }
 
-function candidates(source: vs.TextDocument, raw: string) {
+export function documentPath(doc: vs.TextDocument) {
+    const { workspace } = vs;
+    const folders = workspace.workspaceFolders ?? [];
+    if (folders.length > 1) {
+        const root = workspace.getWorkspaceFolder(doc.uri);
+        if (root && folders.some(f => f.uri.toString() !== root.uri.toString() && f.name === root.name)) return normalize(doc.uri.path);
+    }
+    return normalize(workspace.asRelativePath(doc.uri, folders.length > 1));
+}
+
+async function candidates(source: vs.TextDocument, raw: string, paths: readonly string[]) {
     const path = normalize(raw);
     if (!path || /[\x00-\x1f]/.test(path) || path.split('/').includes('..')) return [];
     const { workspace } = vs;
@@ -38,8 +48,29 @@ function candidates(source: vs.TextDocument, raw: string) {
             }
         }
     } else if (!path.includes(':')) {
-        for (const f of folders) {
-            if (folders.length > 1 && path.startsWith(f.name + '/')) add(vs.Uri.joinPath(f.uri, path.slice(f.name.length + 1)));
+        if (folders.length > 1) {
+            // An explicit root is authoritative. Never fall back to a namesake on failure.
+            const named = folders.filter(f => path.startsWith(f.name + '/'));
+            const roots = named.length ? named : folders.filter(f => paths.includes(f.name + '/' + path));
+            if (roots.length > 1) return [];
+            if (roots.length === 1) {
+                const [root] = roots;
+                const name = named.length ? path : root.name + '/' + path;
+                const open = workspace.textDocuments.filter(doc => !doc.isClosed && documentPath(doc) === name);
+                if (open.length > 1) return [];
+                return [open[0]?.uri ?? vs.Uri.joinPath(root.uri, name.slice(root.name.length + 1))];
+            }
+            // No identity from this request. A background tab alone cannot resolve a collision.
+            const files = await Promise.all(folders.map(async f => {
+                const uri = vs.Uri.joinPath(f.uri, path);
+                if (matches.some(doc => doc.uri.toString() === uri.toString())) return uri;
+                try { return (await workspace.fs.stat(uri)).type & vs.FileType.File ? uri : undefined; }
+                catch (error) {
+                    if ((error as { code?: string }).code !== 'FileNotFound') throw error;
+                }
+            }));
+            const existing = files.filter((uri): uri is vs.Uri => !!uri);
+            return existing.length === 1 ? existing : [];
         }
         if (home) add(vs.Uri.joinPath(home.uri, path));
         for (const doc of matches) add(doc.uri);
@@ -48,16 +79,16 @@ function candidates(source: vs.TextDocument, raw: string) {
     return [...uris.values()];
 }
 
-export async function resolveDestination(source: vs.TextDocument, target: CursorTarget, signal: AbortSignal) {
-    for (const uri of candidates(source, target.relativePath)) {
-        if (signal.aborted || uri.toString() === source.uri.toString()) return;
+export async function resolveDestination(source: vs.TextDocument, target: CursorTarget, signal: AbortSignal, paths: readonly string[] = [], lineDelta = 0) {
+    for (const uri of await candidates(source, target.relativePath, paths)) {
+        if (signal.aborted) return;
         let document = vs.workspace.textDocuments.find(doc => !doc.isClosed && doc.uri.toString() === uri.toString());
         if (!document) {
             try { document = await vs.workspace.openTextDocument(uri); }
             catch { continue; }
         }
-        const row = target.lineNumberOneIndexed - 1;
-        if (signal.aborted || document.isClosed || row >= document.lineCount || document === source) return;
+        const row = target.lineNumberOneIndexed - 1 + (document === source ? lineDelta : 0);
+        if (signal.aborted || document.isClosed || row < 0 || row >= document.lineCount) return;
         const line = document.lineAt(row);
         const column = line.isEmptyOrWhitespace ? 0 : line.firstNonWhitespaceCharacterIndex;
         const position = new vs.Position(row, column);

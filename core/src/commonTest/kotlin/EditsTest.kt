@@ -3,6 +3,16 @@ package tab
 import kotlin.test.*
 
 class EditsTest {
+    @Test fun configurableRadiusKeepsLineNumbers() {
+        val source = "one\r\ntwo\r\nthree\r\nfour"
+        val plan = EditPlan(source)
+        assertEquals("\r\ntwo\r\n\r\n", plan.requestText(1, source.length, 0))
+        assertEquals("\r\n\r\nthree\r\nfour", plan.requestText(3, 1, 1))
+        assertEquals("one\r\ntwo\r\n\r\n", plan.requestText(0, 1, 1))
+        assertEquals(source, plan.requestText(1, source.length + 1, 0))
+        assertEquals("\r\n\r\n\r\nfour", plan.requestText(3, 1, 0))
+    }
+
     @Test fun contextThresholdAndEdges() {
         val rows = List(1000) { "x".repeat(49) }
         val short = rows.joinToString("\n")

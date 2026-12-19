@@ -15,11 +15,13 @@
   "command.accept": "Go to or Accept Next Edit",
   "command.dismiss": "Dismiss Suggestion",
   "command.options": "Options",
-  "config.editor.enabled": "**Global editor suggestions** Enable in all trusted windows, including standalone and untitled files. Requests send document text (up to 600 lines of content from 50,000 UTF-16 units onward), including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position to Cursor. Requests may include recent edits (even deleted text), errors and visible snippets from other files. Disable before editing secrets.",
+  "config.editor.enabled": "**Global editor suggestions** Enable in all trusted windows, including standalone and untitled files. Requests send document text (large files use the configured context radius), including unsaved changes, file path (which can be absolute outside a workspace), language and cursor position to Cursor. Requests may include recent edits (even deleted text), errors and visible snippets from other files. Disable before editing secrets.",
   "command.showLog": "Show Debug Log",
   "command.toggleLog": "Toggle Debug Logging",
   "config.editor.enabledLanguages": "**Automatic suggestions by language** Controls inline and next edit suggestions by VS Code language ID. A specific ID overrides `*`. Manual requests ignore this setting.",
   "config.editor.excludeGlobs": "**Excluded files** Glob patterns for VS Code paths. Use `**/` to match in any directory. Set to an empty list to allow all files.",
   "config.editor.debounceMs": "**Typing delay (ms)** Wait this long after the last edit before requesting an automatic suggestion. Set to 0 for no delay. Manual requests and follow-ups after acceptance run immediately.",
-  "config.editor.maxFileChars": "**Maximum file length** Skip files longer than this many UTF-16 code units. Set to 0 for no limit. At 50,000 units or more, only the 600 lines around the caret retain their content. Line breaks are preserved."
+  "config.editor.maxFileChars": "**Maximum file length** Skip larger files. Measured in UTF-16 code units, including line endings. The effective minimum is the large file threshold. The maximum is 5,000,000.",
+  "config.editor.largeFileThresholdChars": "**Large file threshold** Start limiting the current file text at this many UTF-16 code units (1 to 50,000).",
+  "config.editor.largeFileContextRadius": "**Large file context radius** Keep up to twice this many lines around the caret (0 to 300). Zero keeps only the current line. Other lines retain their line breaks."
 }

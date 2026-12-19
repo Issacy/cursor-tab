@@ -18,10 +18,10 @@ class EditPlan(private val source: String) {
     private val deltas = mutableListOf<Pair<Int, Int>>()
 
     /** Keep the original line numbers on the wire. The caret line is zero-based. */
-    fun requestText(cursorLine: Int): String {
-        val radius = 300
-        val width = radius * 2
-        if (source.length < 50_000 || lineCount <= width) return source
+    fun requestText(cursorLine: Int, threshold: Int = 50_000, radius: Int = 300): String {
+        require(threshold in 1..50_000 && radius in 0..300)
+        val width = maxOf(1, radius * 2)
+        if (source.length < threshold || lineCount <= width) return source
 
         val first = (cursorLine - radius).coerceIn(0, lineCount - width)
         val end = first + width

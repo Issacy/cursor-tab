@@ -31,10 +31,12 @@ The extension uses an unofficial protocol. A successful login does not guarantee
 | Inline text at the cursor | Press **Tab** to accept it. Type a matching prefix or accept a word or line to keep the remaining suggestion. |
 | A change elsewhere in the file | Press **Tab** to jump to the edit, review it, then **Tab** to apply. If you're already at the edit, one press applies it. |
 | A hint such as `Tab → lib/callee.ts:42` | Press the indicated shortcut to focus the file at the first non-whitespace character on that line. Review the new suggestion before accepting it. |
-| An edit while the cursor is in leading whitespace | **Tab** still indents. Press **Ctrl+Alt+]** (**Cmd+Alt+]** on macOS) to jump to or apply the edit. |
+| A pending edit or jump | Follow the displayed shortcut. For ordinary edits with only whitespace before the caret, **Tab** still indents. Press **Ctrl+Alt+]** (**Cmd+Alt+]** on macOS) instead. Cursor jumps have their own shortcut hint. |
 | An unwanted suggestion | Press **Esc** to dismiss it or cancel a pending request. Undo each accepted edit separately. Suggestion lists and snippet navigation take priority. |
 
-A response can contain several edits. You can accept the first complete edit while others are still arriving. A cross-file hint can appear on its own or after the last edit. The extension checks the target in the background, reuses visible splits and only changes focus on acceptance. If Cursor explicitly requests a follow-up after an accepted edit, a visible target can start its prediction before you jump. Otherwise the target request starts on arrival. Without a jump, the last accepted edit triggers a prediction in the updated file. It stops if there is no suggestion. Moving away or typing something different discards pending edits.
+A response can contain several edits. You can accept the first complete edit while others are still arriving. A jump within or across files can appear on its own or after the last edit. The extension checks the target in the background, reuses visible splits and only changes focus on acceptance. If Cursor explicitly requests a follow-up after an accepted edit, a visible target can start its prediction before you jump. Otherwise the target request starts on arrival. Without a jump, the last accepted edit triggers a prediction in the updated file. If the continuation has no suggestion, a new error on the caret line or an adjacent line within two seconds can trigger one retry. Moving away or typing something different discards pending edits.
+
+Moving the caret alone does not request a suggestion. A nonmodal warning appears if loading the target or switching editors takes more than three seconds. The jump continues to wait.
 
 Run **Cursor Tab: Options** to toggle editor suggestions, terminal suggestions, Copilot exclusion, API reminders or debug logging. Commands and menus support English and Simplified Chinese.
 
@@ -52,9 +54,13 @@ Terminal requests send the current line **including arguments**, caret position 
 
 `cursorTab.editor.debounceMs` controls how long the editor waits after the last keystroke before requesting an automatic suggestion. The default is 250 ms. Set it to `0` to request immediately. Manual requests, predictions after acceptance and terminal suggestions keep their own timing.
 
-`cursorTab.editor.maxFileChars` defaults to 5,000,000 UTF-16 code units, including line endings. Longer documents are skipped. Set it to `0` to remove the limit. Your existing overrides still apply.
+| Editor setting | Default | Effective range |
+| --- | ---: | --- |
+| `cursorTab.editor.maxFileChars` | 5,000,000 | The threshold through 5,000,000. Larger files are skipped. Legacy zero uses 5,000,000. |
+| `cursorTab.editor.largeFileThresholdChars` | 50,000 | 1 to 50,000. Trimming starts at this length. |
+| `cursorTab.editor.largeFileContextRadius` | 300 | 0 to 300 lines. Zero keeps only the caret line. |
 
-Below 50,000 units the editor sends the full document. At or above that threshold it keeps up to 600 lines of text around the caret, shifting the window at either end of the file. Other lines keep only their line breaks so line numbers stay intact. Files with 600 lines or fewer can still be sent in full, including long single lines. The extension calculates edits against the full local document.
+Lengths count UTF-16 code units, including line breaks. Smaller files are sent in full. A positive radius keeps up to twice that many lines, shifting the window at either end. Other lines retain their line breaks. Edits use the complete local document. History, diagnostics and other file snippets are independent of the radius.
 
 The same request can include up to 90 recent edits across files, plus up to 10 current errors and 10 still unresolved errors seen in the active file in the last 20 seconds. Cursor's background configuration controls whether other visible editors and files viewed in the last 15 minutes are included. Previous views can supply just their paths and ranges or also the visible text. The extension uses editor buffers and the last observed view for closed files. It keeps this context in memory for the current window and clears it on sign-out or when editor suggestions are disabled. Background context follows the language, size and file exclusions. Terminal requests carry no editor context.
 
@@ -110,3 +116,7 @@ Thanks to these projects for the protocol examples, editor interaction ideas and
 - [pi-cursor-oauth](https://github.com/kenryu42/pi-cursor-oauth)
 
 Independent community project. No affiliation with Cursor. [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+
+## Roadmap
+
+- [ ] Support Cursor File Sync with versioned incremental updates after initial synchronization.

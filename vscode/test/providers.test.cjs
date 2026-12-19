@@ -602,7 +602,7 @@ test('editor context handles multiple cursors in CRLF documents, then forgets ed
 })
 
 test('editor context drops even closed snippets and old edits after language or size changes',async()=>{
-  const s=await contextSession({enableRvfTracking:true,shouldFetchRvfText:true},{'editor.maxFileChars':12})
+  const s=await contextSession({enableRvfTracking:true,shouldFetchRvfText:true},{'editor.maxFileChars':12,'editor.largeFileThresholdChars':12})
   const one=contextEditor(s,'one.ts','before')
   const two=contextEditor(s,'two.ts','before')
   const main=contextEditor(s,'main.ts','main')
@@ -681,7 +681,7 @@ test('editor context never waits for CppConfig and ignores late responses after 
 const target=(path='lib/callee.ts',line=2,early=false)=>[0,{cursorPredictionTarget:{
   relativePath:path,lineNumberOneIndexed:line,shouldRetriggerCpp:early
 }}]
-async function crossSession({split=false,policy={}}={}){
+async function crossSession({split=false,policy={},sourceText='call'}={}){
   const s=await contextSession(policy)
   const vs=s.vscode
   const root={scheme:'vscode-remote',authority:'ssh-remote+dev',path:'/repo',toString:()=>'vscode-remote://ssh-remote+dev/repo'}
@@ -712,7 +712,7 @@ async function crossSession({split=false,policy={}}={}){
     }
     return e
   }
-  s.source=make('main.ts','call',1)
+  s.source=make('main.ts',sourceText,1)
   s.dest=make('lib/callee.ts','head\n  call()',2)
   s.source.selection.active=s.source.document.positionAt(4)
   s.focus(s.source,...(split?[s.dest]:[]))
@@ -781,6 +781,7 @@ test('cross-file visible target follows accepted edits, reuses the split and doe
   await s.command('accept')
   await tick()
   assert.equal(s.opens.length,0)
+  assert.match(s.output.join(' '),/jump result=queued/)
   assert.equal(s.shows[0].viewColumn,2)
   assert.equal(s.payloads.length,2)
   assert.equal(s.inline.provideInlineCompletionItems(s.dest.document,s.dest.selection.active)[0].insertText,'new')
@@ -1022,11 +1023,12 @@ test('editor file length uses one inclusive configurable limit and never arms Es
   s.frames=[[2,{}]]
   s.vscode.window.showInformationMessage=()=>assert.fail('unexpected notification')
   await s.command('toggleLog')
-  for(const [limit,units,skip] of [[undefined,5000000,false],[undefined,5000001,true],[0,6000000,false],[1000000,1000001,true],[16,16,false],[16,17,true]]){
+  for(const [limit,units,skip] of [[undefined,5000000,false],[undefined,5000001,true],[0,6000000,true],[1000000,1000001,true],[16,16,false],[16,17,true]]){
     doc.lineCount=units>300001?300001:2
     length=units
     doc.version++
     doc.getText=skip?()=>assert.fail('read oversized text'):read
+    if(limit===16)await s.vscode.workspace.getConfiguration().update('editor.largeFileThresholdChars',16)
     if(limit!==undefined)await s.vscode.workspace.getConfiguration().update('editor.maxFileChars',limit)
     s.change({document:doc,contentChanges:[{range:{start:{line:0}},rangeOffset:15,rangeLength:0,text:'\n'}]})
     assert.equal(armed,!skip)
@@ -1037,7 +1039,7 @@ test('editor file length uses one inclusive configurable limit and never arms Es
     assert.equal(s.sent.length,before+(skip?0:1))
     if(skip){
       assert.match(s.output.at(-1),/manual result=size .*editor.maxFileChars/)
-      assert.ok(s.output.at(-1).includes(`chars=${units} limit=${limit??5000000}`))
+      assert.ok(s.output.at(-1).includes(`chars=${units} limit=${limit||5000000}`))
       assert.doesNotMatch(s.output.at(-1),/frames=|http=/)
     }
   }
@@ -2077,3 +2079,191 @@ test('Windows helper verifies original and staged bytes and only then allows res
     assert.equal(tamper.notices.length,0)
     assert.match(tamper.warnings[0],/temporary update failed verification/)
   })
+
+test('followup same-file cursor predictions navigate without opening a second editor',async()=>{
+  const s=await crossSession({sourceText:'call\na\nb\n  destination'})
+  await s.ask(target('main.ts',4))
+  assert.ok(s.keys['cursorTab.pending'])
+  s.frames=[[2,{}]]
+  await s.command('accept')
+  assert.equal(s.shows.length,0)
+  assert.deepEqual(s.sent.at(-1).cursorPosition,{line:3,column:2})
+  assert.equal(s.payloads.at(-1).cppIntentInfo.source,'cursor_prediction')
+})
+
+test('followup qualified context resolves short target to the file that supplied it',async()=>{
+  const s=await crossSession({policy:{enableRvfTracking:true}})
+  const w=s.vscode.workspace
+  const rootB={name:'B',uri:{...w.workspaceFolders[0].uri,path:'/other',toString:()=>'/other'}}
+  w.workspaceFolders.push(rootB)
+  w.getWorkspaceFolder=u=>w.workspaceFolders[u.path.startsWith('/other/')?1:0]
+  w.asRelativePath=(u,include)=>{const root=w.getWorkspaceFolder(u);return (include?root.name+'/':'')+u.path.slice(root.uri.path.length+1)}
+  const b=contextEditor(s,'other/lib/callee.ts','visible-B\n  target')
+  b.document.uri={...rootB.uri,path:'/other/lib/callee.ts',toString:()=>'/other/lib/callee.ts'}
+  w.textDocuments.push(s.dest.document,b.document)
+  s.focus(s.source,b)
+  await s.ask(target())
+  assert.equal(s.sent.at(-1).relativeWorkspacePath,'repo/main.ts')
+  assert.equal(s.payloads.at(-1).additionalFiles[0].relativeWorkspacePath,'B/lib/callee.ts')
+  assert.match(s.status.text,/B\/lib\/callee.ts:2/)
+  await s.command('dismiss')
+  s.focus(s.source,b,s.dest)
+  await s.ask(target())
+  assert.equal(s.keys['cursorTab.pending'],false)
+  await s.ask(target('repo/lib/callee.ts'))
+  assert.match(s.status.text,/repo\/lib\/callee.ts:2/)
+  await s.command('dismiss')
+})
+
+test('followup radius controls only the body at threshold, file limit floors at threshold',async()=>{
+  const s=await crossSession({split:true,policy:{enableRvfTracking:true}})
+  const c=s.vscode.workspace.getConfiguration()
+  await c.update('editor.largeFileThresholdChars',4)
+  await c.update('editor.largeFileContextRadius',0)
+  await c.update('editor.maxFileChars',1)
+  await s.ask()
+  assert.equal(s.sent.at(-1).contents,'call')
+  await c.update('editor.maxFileChars',100)
+  s.source.replace(4,0,'s\nmore')
+  s.source.selection.active=s.source.document.positionAt(4)
+  await s.ask()
+  assert.equal(s.sent.at(-1).contents,'calls\n')
+  assert.ok(s.payloads.at(-1).fileDiffHistories.length)
+  assert.ok(s.payloads.at(-1).additionalFiles.length)
+  await c.update('editor.largeFileThresholdChars',11)
+  await s.ask()
+  assert.equal(s.sent.at(-1).contents,'calls\nmore')
+})
+
+test('followup late error after empty continuation retries exactly once',async()=>{
+  const s=await crossSession()
+  const doc=s.source.document
+  const errors=Array.from({length:12},(_,i)=>({message:'old'+i,severity:0,range:doc.lineAt(0).range}))
+  s.vscode.languages.getDiagnostics=()=>errors
+  await s.ask([0,{text:'s'}])
+  s.frames=[[2,{}]]
+  s.source.replace(4,0,'s')
+  s.select({textEditor:s.source})
+  await tick()
+  assert.equal(s.sent.length,2)
+  errors.push({message:'missing',severity:0,range:doc.lineAt(0).range})
+  s.diagnostics({uris:[doc.uri]})
+  await tick()
+  s.diagnostics({uris:[doc.uri]})
+  await tick()
+  assert.equal(s.sent.length,3)
+  assert.equal(s.payloads.at(-1).cppIntentInfo.source,'lint_errors')
+  assert.equal(s.payloads.at(-1).linterErrors.errors[0].message,'missing')
+})
+
+test('followup slow navigation warns once for missing editor and open, cancel clears timer',async t=>{
+  const s=await crossSession()
+  t.mock.timers.enable({apis:['setTimeout']})
+  const warnings=[]
+  s.vscode.window.showWarningMessage=async m=>warnings.push(m)
+  let finish
+  s.vscode.workspace.openTextDocument=()=>new Promise(resolve=>{finish=resolve})
+  await s.ask(target())
+  t.mock.timers.tick(2999)
+  assert.equal(warnings.length,0)
+  t.mock.timers.tick(4000)
+  assert.equal(warnings.length,1)
+  finish(s.dest.document)
+  await tick()
+  s.vscode.window.showTextDocument=()=>{
+    s.vscode.window.activeTextEditor=undefined
+    s.activateEditor(undefined)
+    return new Promise(resolve=>{finish=resolve})
+  }
+  const jump=s.command('accept')
+  t.mock.timers.tick(3000)
+  assert.match(warnings[1],/no active/i)
+  await s.command('dismiss')
+  finish(s.dest)
+  await jump
+  t.mock.timers.tick(3000)
+  assert.equal(warnings.length,2)
+})
+
+test('followup line rebasing after acceptance keeps the intended same-file target',async()=>{
+  const s=await crossSession({sourceText:'call\na\nb\n  destination'})
+  await s.ask([0,{text:'\nnew'}],target('main.ts',4,true))
+  s.frames=[[0,{text:'cached'}],[2,{}]]
+  s.source.replace(4,0,'\nnew')
+  s.source.selection.active=s.source.document.positionAt(8)
+  s.select({textEditor:s.source})
+  await tick()
+  assert.match(s.status.text,/main.ts:5/)
+  await s.command('accept')
+  assert.equal(s.shows.length,0)
+  assert.equal(s.sent.length,2)
+  assert.deepEqual(s.sent.at(-1).cursorPosition,{line:4,column:2})
+  assert.equal(s.inline.provideInlineCompletionItems(s.source.document,s.source.selection.active)[0].insertText,'cached')
+})
+
+test('followup ignores late diagnostics after an explicit cancel, move, or timeout',async t=>{
+  t.mock.timers.enable({apis:['Date']})
+  for (const reason of ['dismiss','move','timeout','warning']) {
+    const s=await crossSession()
+    await s.ask([0,{text:'s'}])
+    s.frames=[[2,{}]]
+    s.source.replace(4,0,'s')
+    s.select({textEditor:s.source})
+    await tick()
+    if(reason==='dismiss')await s.command('dismiss')
+    if(reason==='move'){
+      s.source.selection.active=s.source.document.positionAt(2)
+      s.select({textEditor:s.source})
+    }
+    if(reason==='timeout')t.mock.timers.tick(2001)
+    const doc=s.source.document
+    s.vscode.languages.getDiagnostics=()=>[{message:'missing',severity:reason==='warning'?1:0,range:doc.lineAt(0).range}]
+    s.diagnostics({uris:[doc.uri]})
+    await tick()
+    assert.equal(s.sent.length,2,reason)
+  }
+})
+
+test('followup same-file NES line shift depends on the edit, independent of the initial caret',async()=>{
+  const sourceText='call\n1\n2\n  dest\n4\n5\n6\ntail'
+  for (const above of [true,false]){
+    const s=await crossSession({sourceText})
+    const offset=above?4:sourceText.length
+    const row=above?1:8
+    const prefix=above?'call':'tail'
+    s.source.selection.active=s.source.document.positionAt(above?sourceText.length:4)
+    await s.ask([0,ranged(row,row,prefix+'\nadded')],target('main.ts',4))
+    s.frames=[[2,{}]]
+    s.source.replace(offset,0,'\nadded')
+    s.source.selection.active=s.source.document.positionAt(offset+6)
+    s.select({textEditor:s.source})
+    await tick()
+    await s.command('accept')
+    assert.deepEqual(s.sent.at(-1).cursorPosition,{line:above?4:3,column:2})
+  }
+})
+
+test('followup slow stream does not extend the diagnostic watch after acceptance',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:5000})
+  const s=await crossSession()
+  s.deferred=true
+  const request=s.command('suggest')
+  await tick()
+  pushFrame(s.stream,ranged(1,1,'calls'))
+  await tick()
+  s.source.replace(4,0,'s')
+  s.select({textEditor:s.source})
+  t.mock.timers.tick(1700)
+  s.frames=[[2,{}]]
+  s.deferred=false
+  pushFrame(s.stream,{},2)
+  s.stream.push(null)
+  await request
+  await tick()
+  t.mock.timers.tick(350)
+  const doc=s.source.document
+  s.vscode.languages.getDiagnostics=()=>[{message:'late',severity:0,range:doc.lineAt(0).range}]
+  s.diagnostics({uris:[doc.uri]})
+  await tick()
+  assert.equal(s.sent.length,2)
+})

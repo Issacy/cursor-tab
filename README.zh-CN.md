@@ -1,24 +1,30 @@
-# Cursor Tab
+<h1 align="center"><img src="vscode/assets/icon.png" width="40" height="40" align="top" alt=""> Cursor Tab</h1>
 
 [English](README.md) · [下载 VSIX](https://github.com/Issacy/cursor-tab/releases/latest) · [所有版本](https://github.com/Issacy/cursor-tab/releases)
 
-在 **VS Code 桌面版**中使用 Cursor Tab 的非官方插件。按 Tab 接受行内补全，也可以在当前文件内或跨文件跳到下一处修改，预览后再应用。使用有 Tab 权限的 Cursor 账号在浏览器中登录即可，无需安装 Cursor 编辑器、Java、Node.js 或部署代理服务。
+面向 VS Code 的非官方 Cursor Tab 扩展，支持行内补全（Fill-in-the-Middle，FIM）、下一处编辑建议（Next Edit Suggestions，NES）和跨文件导航。
 
-![VS Code 在原代码旁预览多行 Bash 修改](docs/inline-edit.png)
+**运行要求**　VS Code 桌面版 1.100+ 和具备 Tab 权限的 Cursor 账号。无需安装 Cursor 编辑器、Java 或 Node.js，也无需部署服务。
 
-*这是 VS Code 原生编辑预览的实测截图，使用模拟建议。该预览需要启用可选的实验性 API。*
+![VS Code 中的多行 Bash 编辑差异预览](docs/inline-edit.png)
+
+*NES 原生差异预览（模拟数据），需启用 [VS Code Proposed API](#vs-code-proposed-api)。*
 
 ## 安装与更新
 
-请使用 VS Code 1.100 或更高版本的桌面版。使用远程工作区时，只需在本机安装 Cursor Tab 并登录。编辑远程文件或使用远程终端补全时，插件仍使用本机的登录凭据和网络发送请求。
+以下两种安装方式**任选其一**。使用远程工作区时，仅需在本机安装扩展并登录。
 
-### 手动安装
+<details>
+<summary>手动安装与更新 VSIX</summary>
 
-从[最新版本](https://github.com/Issacy/cursor-tab/releases/latest)的 Assets 下载 `.vsix` 文件，在扩展视图中选择 **… → 从 VSIX 安装…**，选中下载的文件。升级时重复以上操作。
+从 [GitHub Releases](https://github.com/Issacy/cursor-tab/releases/latest) 下载 `.vsix`，在扩展视图选择 **… → 从 VSIX 安装…**。更新时安装新版 VSIX。
 
-### 通过 VSIX Manager 安装
+</details>
 
-安装 [VSIX Manager](https://marketplace.visualstudio.com/items?itemName=zokugun.vsix-manager)，将以下配置合并到用户 `settings.json`。如果已有 `vsix.extensions` 数组，请在其中追加这一项，保留其他条目。同步时，列表中遗漏的已接管扩展可能会被卸载。
+<details>
+<summary>通过 VSIX Manager 安装与更新</summary>
+
+安装 [VSIX Manager](https://marketplace.visualstudio.com/items?itemName=zokugun.vsix-manager)，将以下配置合并到用户级 `settings.json`。若已有 `vsix.extensions`，请追加条目。同步时，管理器可能卸载列表中缺失的受管扩展。
 
 ```json
 {
@@ -27,32 +33,32 @@
 }
 ```
 
-- **首次安装** — 按 F1，运行 **VSIX Manager: Synchronize extensions**，通过[内置 GitHub 源](https://github.com/zokugun/vscode-vsix-manager#github)安装最新发布版。
-- **后续更新** — 运行 **VSIX Manager: Update only installed extensions**。仅添加上述配置不会定时检查更新。
+在命令面板（<kbd>F1</kbd>）中按需执行以下命令。此配置不启用定时更新。
 
-**为什么建议重载窗口？** 在 VS Code 1.151.0 中，覆盖安装 VSIX 后仅选择「重新启动扩展」，命令名称可能仍显示为英文。上面的 `vsix.restart.mode` 是可选项，适用于所有由 VSIX Manager 管理的扩展。设为 `reload-windows` 后，管理器在判断需要重启时会重载窗口。
+| 操作 | 命令 |
+| --- | --- |
+| 从[内置 GitHub 源](https://github.com/zokugun/vscode-vsix-manager#github)安装最新版本 | **VSIX Manager: Synchronize extensions** |
+| 仅更新已安装的受管扩展 | **VSIX Manager: Update only installed extensions** |
 
-同步前的确认框只提示可能重载，点确认后窗口没有刷新也属正常。若命令语言仍不对，按 F1 运行 **Developer: Reload Window**（开发人员: 重新加载窗口）。
+**窗口重载与命令本地化**
 
-<details>
-<summary>已手动安装 Cursor Tab，如何让 VSIX Manager 接管？</summary>
+在 VS Code 1.151.0 中，升级后仅重启扩展宿主可能导致命令名称显示为英文。可选设置 `vsix.restart.mode` 适用于所有受管扩展。设为 `reload-windows` 后，管理器仅在需要重启时重载窗口。若命令语言仍与界面不一致，可手动执行 **Developer: Reload Window**（开发人员: 重新加载窗口）。
 
-VSIX Manager 0.13.0 接管时按扩展 ID 匹配本机安装。GitHub 条目写的是仓库名，直接同步可能仍显示 `unmanaged`。
+**接管手动安装的扩展**
 
-1. 在 `vsix.extensions` 中，暂时将 Cursor Tab 这一项写成 `"Issacy.cursor-tab"`，保存设置。
-2. 运行 **VSIX Manager: Adopt unmanaged extensions**。核对弹窗中的扩展列表，确认包含 `Issacy.cursor-tab` 后再同意接管。
-3. 将这一项改回 `"github:Issacy/cursor-tab"`，保存后运行 **VSIX Manager: Update only installed extensions**，从 GitHub Releases 检查更新。
+VSIX Manager 0.13.0 以扩展 ID 识别本地安装，以仓库名查找更新。若同步后 Cursor Tab 仍标记为 `unmanaged`，按以下步骤接管。
 
-</details>
+1. 将 `vsix.extensions` 中的 Cursor Tab 条目暂时改为 `"Issacy.cursor-tab"` 并保存。
+2. 执行 **VSIX Manager: Adopt unmanaged extensions**，核对列表中的 `Issacy.cursor-tab` 并确认接管。
+3. 将条目恢复为 `"github:Issacy/cursor-tab"` 并保存，执行 **VSIX Manager: Update only installed extensions**。
 
-<details>
-<summary>GitHub 返回 403 (rate limit exceeded) 怎么办？</summary>
+**GitHub API 限流（`403 rate limit exceeded`）**
 
-[GitHub REST API 的匿名额度](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)为每个公网出口 IP 每小时 60 次请求。共用代理或 VPN 的用户会共享这份额度。可以等待额度重置、手动安装，或使用令牌认证，通常每个账号每小时可请求 5,000 次。
+[GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) 对匿名请求的限制为每个公网 IP 每小时 60 次。同一代理或 VPN 出口共享该额度。达到上限后，可等待额度重置、手动安装 VSIX，或使用个人访问令牌认证（通常为每个账号每小时 5,000 次）。
 
-1. 创建[细粒度个人访问令牌](https://github.com/settings/personal-access-tokens/new)，只需公开仓库的只读权限。在每台机器上将令牌保存为用户环境变量 `VSIX_GITHUB_TOKEN`，避免把令牌写进 `settings.json`。
-2. 完全退出并重新启动 VS Code，让扩展读取新的环境变量。VSIX Manager 0.13.0 不会自动使用 VS Code 已登录的 GitHub 账号。读不到环境变量时，请求仍会走匿名额度。
-3. 将下面的源合并到 `vsix.sources`，把 `vsix.extensions` 中的 `github:Issacy/cursor-tab` 改为 `gh:Issacy/cursor-tab`，然后重试安装或更新命令。
+1. 创建仅具备公开仓库只读权限的[细粒度个人访问令牌](https://github.com/settings/personal-access-tokens/new)，在每台机器上将令牌保存为用户环境变量 `VSIX_GITHUB_TOKEN`。请勿将令牌写入 `settings.json`。
+2. 完全退出并重启 VS Code 以加载环境变量。VSIX Manager 0.13.0 不复用 VS Code 的 GitHub 登录凭据。环境变量缺失时，请求仍使用匿名额度。
+3. 合并以下源配置，将原条目替换为 `gh:Issacy/cursor-tab`，重新执行安装或更新命令。
 
 ```json
 {
@@ -70,90 +76,185 @@ VSIX Manager 0.13.0 接管时按扩展 ID 匹配本机安装。GitHub 条目写�
 
 ## 快速开始
 
-**启用前请注意**，编辑器请求会将**当前文件的内容（包括未保存的修改）**、文件路径、语言和光标位置发给 Cursor。小文件发送全文，大文件的裁剪规则见下文。请求还可能包含近期编辑（包括已删除的内容）、错误诊断和其他文件的可见片段。编辑器补全默认关闭。开启后对所有受信任的窗口生效，包括远程和虚拟工作区。处理敏感代码前请先关闭补全。
+> **数据发送范围**　编辑器补全默认关闭，启用后对所有受信任的窗口生效，包括远程和虚拟工作区。Cursor 会收到当前文件内容（含未保存的修改），也可能收到已删除的文本和其他文件片段。处理敏感内容前请关闭补全。[详情](#数据与账号)
 
-1. 在受信任的窗口中打开文件或新建文档。首次启动时可以跳过实验性 API 授权，编辑器补全仍然可用。授权前请先阅读[可选的 VS Code API](#可选的-vs-code-api)。
-2. 按 F1，运行 **Cursor Tab: 通过浏览器登录**，在浏览器中批准登录。
-3. 如果状态栏显示「已关闭」，点击它，阅读提示并确认启用编辑器补全。如果已经显示「已开启」，可以直接开始输入。
-4. 确认 VS Code 已启用行内建议。输入几个字符后停顿 250 毫秒，或运行 **Cursor Tab: 请求补全**。
+1. 在受信任的窗口中打开代码文件，确保已启用 VS Code 行内建议。基础补全无需 Proposed API。
+2. 打开命令面板（<kbd>F1</kbd>），执行 **Cursor Tab: 通过浏览器登录**，在浏览器中完成授权。
+3. 若状态栏显示 **已关闭**，单击该项并确认启用编辑器补全。
+4. 编辑代码或执行 **Cursor Tab: 请求补全** 触发预测。按 <kbd>Tab</kbd> 接受行内建议。
 
-插件使用非官方协议。即使登录成功，服务端也可能拒绝补全请求。单独打开的文件和未命名文档也能补全，插件使用 VS Code 返回的路径，项目内为相对路径，项目外可能为绝对路径。
+## 编辑器补全与导航
 
-## 使用补全
+FIM 和 NES 共用一次 `StreamCpp` 请求。光标处的插入显示为行内补全，其他编辑显示为差异预览。导航提示仅用于移动光标，不修改代码。
 
-| 场景 | 操作 |
+| 功能 | 快捷键 | 行为 |
+| --- | --- | --- |
+| 行内补全（FIM） | <kbd>Tab</kbd> | 插入建议文本。逐词、逐行接受或输入匹配的前缀后，保留剩余建议。 |
+| 下一处编辑建议（NES） | <kbd>Tab</kbd> | 定位并预览差异，再按一次应用修改。光标已在目标位置时直接应用。 |
+| 光标位置预测（Cursor Prediction） | <kbd>Tab</kbd> | 跳转至目标行的首个非空白字符，支持相邻行和跨文件导航。 |
+| 取消 | <kbd>Esc</kbd> | 关闭预览并取消待处理的请求。已应用的修改可逐次撤销。 |
+
+建议列表和代码片段导航优先使用 <kbd>Tab</kbd>。NES 和跳转提示在行首及缩进区域同样可用。按 <kbd>Esc</kbd> 取消建议后，<kbd>Tab</kbd> 恢复编辑器默认行为。
+
+未启用原生差异预览时，悬停可查看修改前后的代码。跳转到长文本或多行编辑时，扩展自动打开预览浮窗。
+
+<details>
+<summary>流式预测、跨文件导航与建议缓存</summary>
+
+- **流式响应**　一次响应可包含多处编辑和跳转。扩展可在响应结束前显示首条编辑建议。移开光标或输入不匹配的内容会取消剩余建议。仅移动光标不会触发新请求。
+- **跳转规则**　连续多个跳转目标只提示第一个。接受跳转后，扩展会跳过后续跳转，直到出现下一处实际编辑。该规则也适用于跳转后的预测请求。接受的编辑若增删了代码行，扩展会相应调整同一文件中后续目标的行号。
+- **连续预测**　同一文件内跳转时，扩展优先复用队列中的编辑建议。若无可复用的建议，则在目标位置请求预测。接受最后一处编辑后，若没有待确认的跳转，扩展也会自动请求下一次预测。
+- **跨文件导航**　接受 `Tab → lib/callee.ts:42` 后，扩展会打开目标文件并定位到第 42 行。若该文件已在分屏中打开，扩展会切换到对应分屏，并可按 Cursor 的要求在接受前一处编辑时提前请求预测。打开文件超过 3 秒时，扩展显示警告并继续等待。
+- **诊断触发**　若后续请求未返回编辑，且接受编辑后 2 秒内光标所在行或相邻行出现新错误，扩展可重试一次。
+- **建议缓存**　扩展最多保留 5 条尚未展示的预测，每条最多跟踪 6 次同行插入。若输入在下一次请求前匹配已有预测，扩展直接显示剩余内容。按 <kbd>Esc</kbd>、切换编辑器或执行不兼容的编辑会清空缓存。
+
+</details>
+
+## VS Code Proposed API
+
+以下功能取决于 VS Code 版本及 Proposed API 授权状态。
+
+| Proposed API | 功能 |
 | --- | --- |
-| 光标处出现灰字 | 按 **Tab** 接受。输入匹配的前缀，或逐词、逐行接受时，会保留剩余建议。 |
-| 当前文件的其他位置有修改建议 | 按 **Tab** 跳转，确认后再按 **Tab** 应用。光标已在修改位置时，按一次即可应用。 |
-| 出现 `Tab → lib/callee.ts:42` 等提示 | 按提示的快捷键跳转到目标行的首个非空字符。跳转后可以预览新建议，再决定是否接受。 |
-| 下一处修改或跳转提示 | 按提示的快捷键操作。普通修改建议在光标前只有空白时保留 **Tab** 缩进，可用 **Ctrl+Alt+]**（macOS 上为 **Cmd+Alt+]**）。光标位置预测有独立的快捷键提示。 |
-| 不需要当前建议 | 按 **Esc** 取消建议或等待中的请求。已接受的修改可逐次撤销。原生补全列表和代码片段导航优先。 |
+| `inlineCompletionsAdditions` | 提供原生差异预览。可在 Cursor Tab 生效的文档中排除 GitHub Copilot 的行内补全和 NES，保留 Copilot 原有设置。 |
+| `terminalCompletionProvider` | 将 Cursor Tab 接入集成终端的原生建议列表。终端补全需单独启用。 |
 
-一次请求可以返回多处修改。第一条完整建议到达后就可以接受，后续建议会继续接收。同文件或跨文件跳转提示可以单独出现，也可以在接受最后一条修改后出现。插件会在后台核对目标文件，按提示的快捷键才切换焦点，已分屏显示的文件会复用原分屏。接受修改后，若 Cursor 明确要求续预测且目标已在分屏中显示，插件会提前请求目标文件的建议。其他情况等跳转后再请求。没有跳转目标时，接受最后一条修改后继续在当前文件预测。若续预测没有建议，接受后 2 秒内光标所在行或相邻行出现新错误，可再请求一次。移开光标或输入与建议不匹配的内容会丢弃待处理的修改。
+1. 首次启动时选择 **启用**，或执行 **Cursor Tab: 启用 Proposed API**。
+2. 确认写入。扩展将 VS Code 安装目录下的 `product.json` 备份至扩展存储目录，仅修改 Cursor Tab 的授权项。Windows 可能要求通过用户账户控制（UAC）为本次写入提升 PowerShell 权限。
+3. 选择 **退出 VS Code** 并重新启动。选择 **稍后** 则在下次完全重启时生效。
 
-单纯移动光标不会主动请求建议。加载目标或切换编辑器超过 3 秒时，插件会显示非阻塞警告并继续等待。
+VS Code 更新后可能需要重新授权。若安装目录只读，可完全退出后尝试 `code --enable-proposed-api=issacy.cursor-tab`。
 
-运行 **Cursor Tab: 选项** 可以切换编辑器补全、终端补全、排除 Copilot 补全、实验性 API 授权提醒和调试日志。命令与菜单支持简体中文和英文。
+## 终端补全
 
-## 可选的 VS Code API
+终端补全的开关独立于编辑器补全，重启后保留。VS Code 决定建议列表的触发时机，Cursor Tab 不额外注册触发字符。
 
-首次启动时选择 **启用**，也可以稍后运行 **Cursor Tab: 启用实验性 API**。确认后，插件会把安装目录中的 `product.json` 备份到扩展存储目录，为自身添加 `inlineCompletionsAdditions` 和 `terminalCompletionProvider` 两项授权。如果 Windows 拒绝写入，系统会弹出用户账户控制（UAC）窗口，请求授权 Windows PowerShell 以管理员权限完成这一次更新。VS Code 本身的权限保持不变。你也可以取消，稍后重试。更新成功后，在提示框中选择 **退出 VS Code** 会关闭全部窗口，之后请手动重新启动 VS Code。选择 **稍后** 可以继续工作，等下次完全退出再启动时生效。更新 VS Code 后可能需要重新授权。选 **不再提示** 可以关闭 `cursorTab.remindProposedApi`。如果安装目录只读，可完全退出后尝试通过 `code --enable-proposed-api=issacy.cursor-tab` 启动。不同版本的 VS Code 对实验性 API 的支持可能有差异。
+> **命令行隐私**　Cursor 会收到完整命令行，含参数中的密码和令牌。输入敏感命令前请关闭终端补全。
 
-- **原生修改预览**。启用 `inlineCompletionsAdditions` 和行内建议后，VS Code 直接在编辑器中显示差异。未启用时，悬停在建议上可查看修改前后的代码，跳转到长文本或多行修改时会自动打开浮窗。语法高亮取决于文件语言和主题。
-- **排除 Copilot**。获得行内补全 API 权限后，`cursorTab.excludeCopilot` 默认开启。当前文档启用 Cursor Tab 补全时会排除 Copilot 的行内补全和下一处编辑。关闭编辑器补全后解除排除，保留原有 Copilot 设置。
-- **终端补全**。默认关闭。登录后在受信任的窗口执行 **Cursor Tab: 切换终端补全**。它会切换用户设置 `cursorTab.terminal.enabled`，重启后保留，独立于编辑器开关。确保已开启 VS Code 的 Shell 集成和 `terminal.integrated.suggest.enabled`。新建集成 PowerShell 或 Bash 终端，输入 `git lo` 后按 Ctrl+Space，在原生建议列表里找 **Cursor Tab**，按 Tab 插入。执行前请检查整条命令。建议保持 `terminal.integrated.suggest.runOnEnter` 为 `never`，避免回车接受时直接执行。
+1. 授予 `terminalCompletionProvider` 权限，启用 VS Code 的 Shell 集成和 `terminal.integrated.suggest.enabled`。
+2. 登录后，在受信任的窗口中执行 **Cursor Tab: 切换终端补全**。
+3. 新建 PowerShell 或 Bash 终端，输入 `git lo`，按 <kbd>Ctrl+Space</kbd> 打开建议列表。选中 Cursor Tab 的建议后按 <kbd>Tab</kbd> 插入。
 
-终端请求会发送**当前命令行及参数**、光标位置、模拟文件名和 Shell 语言，不额外附带终端输出、历史记录或工作目录。只展示光标处的单行插入建议。**命令行会原样发送，包含其中的密码和令牌。** 输入凭据前请关闭终端补全。实际建议取决于 Shell 集成、网络延迟和模型返回结果。
+每次请求最多提供一条建议。扩展按响应顺序选取原始光标处的第一条有效插入，仅保留首行。替换操作、其他位置的编辑，以及首行为空白或含控制字符的插入均会跳过。光标后已有的参数保持不变。
+
+建议将 `terminal.integrated.suggest.runOnEnter` 设为 `never`，避免按回车接受建议时直接执行命令。
+
+## 设置
+
+通过 **Cursor Tab: 选项** 切换常用功能，或在 VS Code 用户设置中搜索 `cursorTab`。命令与菜单支持简体中文和英文。
+
+| 设置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `cursorTab.editor.enabled` | `false` | 全局启用 FIM 和 NES，适用于工作区文件、独立文件和未命名文档。 |
+| `cursorTab.terminal.enabled` | `false` | 启用集成终端补全。 |
+| `cursorTab.excludeCopilot` | `true` | 在已授权 `inlineCompletionsAdditions` 的编辑器中排除 Copilot 补全。 |
+| `cursorTab.remindProposedApi` | `true` | 启动时提示缺失的 Proposed API 授权。选择「不再提示」可关闭提醒。 |
+| `cursorTab.editor.debounceMs` | `250` | 编辑器自动补全与终端补全共用的防抖时间（毫秒）。`0` 表示立即请求。编辑器手动请求和接受建议后的连续预测不受影响。 |
+
+两端请求均在防抖结束后开始计时，超时为 10 秒。单处撤销和重做按普通编辑触发预测。多光标、有选区或一次修改多处时跳过自动预测。
+
+### 语言与文件排除规则
+
+`cursorTab.editor.enabledLanguages` 按 VS Code 语言 ID 控制自动补全，具体语言优先于 `*`，独立于 Copilot。默认对纯文本、Markdown 和源代码管理输入框关闭自动补全。手动请求仅绕过语言限制，接受建议后仍遵循该语言的自动补全设置。
+
+`cursorTab.editor.excludeGlobs` 按文件路径匹配，对自动和手动请求均生效。自定义列表替换全部默认规则，`[]` 表示不排除任何文件。默认规则无法覆盖所有敏感文件，例如部分 SSH 私钥。
+
+**默认配置**
+
+```json
+{
+  "cursorTab.editor.enabledLanguages": {
+    "*": true,
+    "plaintext": false,
+    "markdown": false,
+    "scminput": false
+  },
+  "cursorTab.editor.excludeGlobs": [
+    "**/.env*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.cert",
+    "**/*.crt",
+    "**/.dev.vars",
+    "**/secrets.yml"
+  ]
+}
+```
+
+### 文件长度与上下文窗口
+
+长度按 UTF-16 代码单元计算，包含换行符。低于阈值时发送全文，达到阈值后裁剪正文，超出上限则跳过请求。
+
+| 设置 | 默认值 | 取值范围与行为 |
+| --- | ---: | --- |
+| `cursorTab.editor.maxFileChars` | 5,000,000 | 文件长度上限，取值为裁剪阈值至 5,000,000。旧配置中的 `0` 按最大值处理。 |
+| `cursorTab.editor.largeFileThresholdChars` | 50,000 | 正文裁剪阈值，范围为 1～50,000。 |
+| `cursorTab.editor.largeFileContextRadius` | 300 | 上下文半径，范围为 0～300 行。`0` 仅保留光标所在行的正文。 |
+
+半径大于 0 时，窗口最多包含两倍半径的正文（默认 600 行），靠近文件首尾时向另一侧补足。窗口外仅保留换行符。扩展仍按本地全文定位编辑。该设置不限制编辑历史、诊断信息或其他文件片段。
 
 ## 数据与账号
 
-`cursorTab.editor.enabledLanguages` 独立控制自动行内补全和下一处编辑建议，不读取 GitHub Copilot 的设置。默认值为 `{ "*": true, "plaintext": false, "markdown": false, "scminput": false }`。具体的 VS Code 语言 ID 优先于 `*`。**Cursor Tab: 请求补全** 只绕过语言限制，接受最后一条建议后，仅在启用了自动补全的语言中继续预测。
+### 请求内容
 
-用户设置 `cursorTab.editor.debounceMs` 控制停止输入后等待多久再自动请求补全，默认 250 毫秒，设为 `0` 表示不等待。手动请求和接受建议后的续预测仍立即触发，终端补全的等待时间不变。
+扩展使用本机凭据和网络向 Cursor 发送请求，远程工作区同样适用。
 
-等待补全时可以继续输入。插件在内存中最多跟踪 5 条尚未展示的预测，每条最多匹配 6 次连续的同行插入。匹配成功时只展示剩余修改。如果在防抖结束前命中，就能省去下一次请求。未命中时仍按原定时间请求。按 Esc、切换编辑器或发生不兼容的编辑都会丢弃候选。调试日志中可查看 `event=cache-hit`。
+| 数据来源 | 发送内容 |
+| --- | --- |
+| 当前文档 | 正文（含未保存的修改）、路径、语言和光标位置。工作区外的文件可能使用绝对路径。 |
+| 编辑历史 | 最近的跨文件编辑，最多 90 条，可能包含已删除的文本。 |
+| 错误诊断 | 当前文件最多 10 条错误，以及最近 20 秒内记录且尚未解决的最多 10 条错误。 |
+| 其他文档 | 根据 Cursor 下发的配置，可包含其他分屏和最近 15 分钟内浏览过的文件的路径、行号及可见代码。 |
+| 集成终端 | 当前命令行、光标位置、模拟文件名和 Shell 语言。不附带终端输出、命令历史、工作目录或编辑器上下文。 |
 
-| 编辑器设置 | 默认值 | 生效范围 |
-| --- | ---: | --- |
-| `cursorTab.editor.maxFileChars` | 5,000,000 | 下限为裁剪阈值，上限为 5,000,000。超过上限的文件跳过。旧值 0 按 5,000,000 处理。 |
-| `cursorTab.editor.largeFileThresholdChars` | 50,000 | 1～50,000，达到阈值时裁剪请求正文。 |
-| `cursorTab.editor.largeFileContextRadius` | 300 | 0～300 行。0 只保留光标所在行的正文。 |
+后台收集遵循语言、文件长度和排除规则。当前窗口的内存缓存可保留已关闭文件的最后可见片段。退出登录或关闭编辑器补全会清空缓存。
 
-长度按 UTF-16 代码单元计算，包含换行符。小于阈值时发送全文。正半径保留最多两倍半径的正文，靠近首尾时向另一侧补足。其余行只保留换行符。插件始终用完整文档定位修改。正文半径不影响编辑历史、诊断和其他文件片段。
+### 登录与凭据
 
-同一次补全请求可带上跨文件的最近 90 条编辑，以及当前文件最多 10 条错误和最近 20 秒内仍未解决的最多 10 条错误。Cursor 下发的配置决定是否附带其他分屏和最近 15 分钟浏览过的文件。历史视图可只提供路径和行号，也可包含当时可见的代码。插件从编辑器缓冲区读取内容，文件关闭后沿用最后记录的视图。上下文只保留在当前窗口的内存中，退出登录或关闭编辑器补全时清空。后台收集沿用语言、文件大小和文件排除设置。终端请求不带编辑器上下文。
+浏览器授权超时时间为 3 分钟。扩展使用 VS Code 的 `SecretStorage` 保存令牌，不读取 Cursor 本地配置，也不自动刷新令牌。执行 **Cursor Tab: 退出本地登录** 会删除本地令牌并关闭编辑器补全，保留浏览器登录会话。
 
-用户设置 `cursorTab.editor.excludeGlobs` 默认排除 `**/.env*`、`**/*.pem`、`**/*.key`、`**/*.cert`、`**/*.crt`、`**/.dev.vars` 和 `**/secrets.yml`。自定义列表会立即替代默认规则，设为 `[]` 可关闭文件排除。插件按 VS Code 返回的文件路径匹配。默认规则无法覆盖所有敏感文件，例如部分 SSH 私钥。
+## 故障排查
 
-插件最多等待浏览器授权三分钟，仅将访问令牌存入 VS Code SecretStorage，不读取本机 Cursor 配置。**Cursor Tab: 退出本地登录** 删除本地令牌并关闭编辑器补全，浏览器会话仍保留。当前不自动刷新令牌。服务端拒绝访问时，插件暂停补全，请检查账号的 Tab 权限，必要时重新登录。
+执行 **Cursor Tab: 切换调试日志** 后，在「输出 → Cursor Tab」查看当前窗口的日志。再次执行该命令或重载窗口可停止记录。**Cursor Tab: 显示调试日志** 仅打开输出面板。日志不包含源码、文件路径、命令内容、建议文本、凭据或原始错误信息。
 
-## 常见问题
+| 现象 | 诊断与处理 |
+| --- | --- |
+| 登录后请求被拒绝 | 检查 Tab 权限和令牌有效期。登录成功后，服务端仍可能拒绝使用非官方协议的请求。 |
+| 编辑器未显示建议 | 确认窗口受信任、状态栏显示「已开启」，且编辑器为单光标、无选区。执行 **Cursor Tab: 请求补全** 并检查 `result`。 |
+| 仅手动补全可用 | `result=language` 表示当前语言已禁用自动补全。检查 `cursorTab.editor.enabledLanguages`。 |
+| 所有请求均被跳过 | `result=protected-file` 表示命中文件排除规则，`result=size` 表示文件超出长度上限。 |
+| 终端建议列表未自动弹出 | 检查 `env` 中的 `providerRegistered`、`suggest` 和 `quickSuggestions`。若输入命令名后不再提示，请检查 `terminal.integrated.suggest.quickSuggestions` 中的 `arguments` 设置。 |
 
-- **看不到建议**。检查是否已登录、状态栏是否显示「已开启」，并确认当前窗口受信任。打开调试日志，在编辑器里输入几个字符后停顿一下。手动请求会绕过语言设置。跳过原因只记录在日志里，`result=language` 表示当前语言未开启自动补全，`result=protected-file` 表示命中排除规则，`result=size` 表示超过文件长度上限。如果同时使用多个补全插件，可以先暂停其他插件。
+<details>
+<summary>调试日志字段与事件</summary>
 
-### 调试日志
+`env` 记录版本、登录状态、工作区信任状态和补全设置。使用请求编号关联同一请求的事件，使用 `event=preview` 跟踪预览状态。
 
-运行 **Cursor Tab: 切换调试日志**，或在 **Cursor Tab: 选项** 中选择「调试日志」。开启时自动显示「输出 → Cursor Tab」，再次切换即可关闭，已有输出保留。**Cursor Tab: 显示调试日志** 只打开输出面板。调试日志仅在当前窗口生效，重载窗口或重启后自动关闭。旧设置 `cursorTab.verbose` 不再生效。
+耗时单位为毫秒，`-` 表示暂无测量值。编辑器请求从防抖结束时开始计时，终端请求从 VS Code 调用补全提供程序时开始计时。
 
-开头的 `env` 行记录版本、工作区信任状态、登录状态、编辑器设置和终端注册情况。终端只能手动触发时，先看 `providerRegistered`、`suggest`、`quickSuggestions` 和 `suggestOnTriggerCharacters`。`terminal-suggestion` 表示已将结果交给 VS Code，插件无法确认终端菜单是否弹出。`terminal-filtered` 后的 `reason` 会说明过滤原因，例如多行内容 `multiline` 或替换已有文字 `replacement`。
+| 字段或事件 | 含义 |
+| --- | --- |
+| `stage`、`http` | 请求阶段和 HTTP 状态码。网络故障可能附带 `ECONNRESET` 等错误码。 |
+| `connection`、`connectMs` | HTTP/2 连接的复用状态与建连耗时。同一窗口内的同一账号共享连接，空闲 30 秒后关闭。 |
+| `headersMs`、`firstDataMs`、`firstEditMs` | 从请求开始到收到响应头、首个数据块和首条完整文本候选的耗时。 |
+| `firstPresentMs`、`firstShownMs`、`ms` | 从请求开始到首次提交预览、收到首次显示回调和处理完成的耗时。显示回调可能晚于结果记录。 |
+| `debounceMs`、`inputToShownMs` | 防抖时间、从输入到显示回调的总耗时。 |
+| `chars`、`sentChars` | 原文和发送正文的 UTF-16 长度。行列从 1 开始，偏移量从 0 开始，按已应用前序编辑的文本计算。 |
+| `no-frames`、`no-text`、`empty-text`、`unchanged` | 依次表示仅收到结束帧、缺少文本字段、文本为空、内容未变化。 |
+| `cursor-only`、`jump-ready`、`jump-accepted`、`jump-skipped` | 仅返回光标位置、跳转提示就绪、接受跳转、跳过跳转。 |
+| `inline-provided`、`inline-shown` | 扩展已提交建议、VS Code 已确认显示。`visibility=unavailable` 表示无法获取显示回调。 |
+| `edit=2/3`、`edit-matched`、`accepted` | `2/3` 表示第 2 处编辑，共 3 处。流式接收期间总数为 `?`。手动输入也可触发 `edit-matched`，仅 `accepted` 确认接受建议。 |
+| `cache-hit`、`continuation start parent=12` | 命中建议缓存，或由请求 12 触发下一次预测。 |
+| `fallback=caret` | 后续编辑范围冲突、越界或缺少文本时，仅保留光标处已验证的连续插入。 |
+| `terminal-suggestion`、`terminal-filtered` | 终端建议已提交给 VS Code，或因 `reason` 所示原因被过滤。扩展无法确认建议列表是否显示。 |
 
-每次请求有独立编号，记录触发方式、耗时（毫秒）、可用的 HTTP 状态码、响应帧数、候选数量和实际编辑数。日志不记录源码、路径、命令内容、补全文本、凭据或原始错误信息。
+</details>
 
-- `no-frames` 表示只收到了结束帧。`cursor-only` 表示有光标预测但没有编辑建议。`jump-ready`、`jump-accepted` 和 `jump-skipped` 分别表示已提示、已跳转和已跳过，`jump` 请求对应目标文件的续预测。`no-text` 表示收到了其他帧但没有补全文本。
-- `empty-text` 和 `unchanged` 表示文本为空或与原文一致，没有可应用的更改。
-- 请求失败时查看 `stage`。`inline` 表示已请求 VS Code 显示行内建议，实际显示还取决于编辑器。
+## 开发
 
-同一窗口内，编辑器和终端使用同一登录凭据时会复用 HTTP/2 连接，空闲 30 秒后关闭。`connection=new` 表示新建连接，`connection=reused` 表示复用。`headersMs`、`firstEditMs`、`firstPresentMs`、`ms` 分别记录从请求开始到收到响应头、收齐首条带文本字段的候选、首次请求显示建议和处理完毕的耗时，不包含输入后的防抖等待。`firstShownMs` 由可选的行内建议显示回调记录，可能比结果行晚出现。`-` 表示当时没有对应的测量值。
+### 本地构建
 
-`chars` 和 `sentChars` 分别记录原文和实际发送的正文长度，单位为 UTF-16 代码单元。编辑器自动补全的 `debounceMs` 是停止输入后的等待时间，`inputToShownMs` 包含这段等待，计时到首次收到显示回调。终端从 VS Code 调用插件时开始计时，包含终端防抖。`connectMs` 记录新建连接的耗时，`firstDataMs` 记录到收到首个响应数据块的耗时。能识别的网络错误会附带 `ECONNRESET` 等错误码。
-
-从 `event=preview` 可以追踪建议的触发、交付、显示和消失。`visibility=unavailable` 表示没有显示回调。`edit=2/3` 表示三处编辑中的第二处，流式响应尚未结束时总数显示为 `?`。手动输入相同文字也会产生 `edit-matched`，只有确认接受才会记录 `accepted`。`continuation start parent=12` 表示这次续预测来自第 12 号请求。
-
-按请求编号查看关联记录。光标和候选行范围从 1 开始，括号内是文本长度。编辑偏移量从 0 开始，单位为 UTF-16 码元，按依次接受后的文本计算。后续建议出现范围重叠、越界或缺少文本时，`fallback=caret` 表示仅保留从光标开始且验证通过的连续插入，丢弃出错的建议及其后续内容。`inline-provided` 表示已将行内建议交给 VS Code。启用行内补全实验性 API 后，`inline-shown` 表示 VS Code 报告已显示该建议。
-
-## 本地构建
-
-开发需要 JDK 17、Node.js 22.12+ 和 npm。Windows 下第一条命令使用 `.\gradlew.bat`。
+需要 JDK 17、Node.js 22.12+ 和 npm。在仓库根目录执行以下命令。Windows 下将 `./gradlew` 替换为 `.\gradlew.bat`。
 
 ```sh
 ./gradlew :core:allTests :core:jsNodeProductionLibraryDistribution
@@ -163,24 +264,27 @@ npm test
 npm run package
 ```
 
-在 `vscode/` 下执行 `npm run icons`，可以用 `assets/` 中的矢量图形重新生成扩展图标和状态栏单色字体。
+VSIX 输出至 `vscode/`。修改 Kotlin 源码后需重新生成 Kotlin/JS 库。更新图标时在 `vscode/` 中执行 `npm run icons`。
 
-Kotlin Multiplatform 核心负责维护文档版本、生成编辑历史、裁剪大文件上下文，并把流式返回的修改转换为 UTF-16 编辑操作。VS Code 插件在随包提供的 Node 工作线程中执行这些计算。首次同步全文后，扩展宿主只向工作线程发送本地编辑增量，遇到版本跳号会重新同步。每次预测仍按原有规则向 Cursor 发送上下文。无需额外安装运行环境或启动服务。
+### 核心架构
 
-修改 Kotlin 后需要重新生成 JS 产物。JVM 端通过协程调度器在后台运行同一套核心逻辑，JetBrains 插件仍在规划中。
+Kotlin Multiplatform（KMP）核心负责文档版本管理、编辑历史计算、上下文裁剪和编辑定位。VS Code 扩展通过 Node.js 工作线程运行 Kotlin/JS 库，JVM 端使用协程。
 
-## 致谢
-
-感谢 [Cursor](https://cursor.com/) 团队打造了 Cursor Tab。用 Tab 键接受建议、跳到下一处修改的体验，正是这个项目的灵感来源。
-
-感谢以下项目分别提供协议示例、编辑器交互设计参考和浏览器登录流程参考。
-
-- [neocursor.nvim](https://github.com/teocns/neocursor.nvim)
-- [Unify Chat Provider (UCP)](https://github.com/smallmain/vscode-unify-chat-provider)
-- [pi-cursor-oauth](https://github.com/kenryu42/pi-cursor-oauth)
-
-本项目独立开发，与 Cursor 官方无隶属关系。[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.txt)
+扩展宿主首次向工作线程发送完整文档快照，随后仅发送增量修改。版本不连续时重新同步全文。该增量同步仅发生在本机，发往 Cursor 的请求仍遵循[上下文窗口设置](#文件长度与上下文窗口)。
 
 ## 路线图
 
-- [ ] 支持 Cursor File Sync，首次同步后按文件版本发送增量修改。
+- [ ] 接入 Cursor File Sync，首次同步后按文档版本向服务端发送增量修改。
+- [ ] 基于 KMP 核心的 JVM 实现开发 JetBrains 插件。
+
+## 致谢
+
+感谢 [Cursor](https://cursor.com/) 团队开发 Cursor Tab。本扩展的连续预测与跨文件导航参考了 Cursor 的交互设计。
+
+- [neocursor.nvim](https://github.com/teocns/neocursor.nvim) 提供了协议示例。
+- [Unify Chat Provider (UCP)](https://github.com/smallmain/vscode-unify-chat-provider) 提供了 VS Code 编辑器交互设计参考。
+- [pi-cursor-oauth](https://github.com/kenryu42/pi-cursor-oauth) 提供了浏览器授权流程参考。
+
+## 许可证与声明
+
+本项目独立开发，与 Cursor 官方无隶属关系。[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.txt)

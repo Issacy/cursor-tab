@@ -1,24 +1,30 @@
-# Cursor Tab
+<h1 align="center"><img src="vscode/assets/icon.png" width="40" height="40" align="top" alt=""> Cursor Tab</h1>
 
-[简体中文](README.zh-CN.md) · [Download the VSIX](https://github.com/Issacy/cursor-tab/releases/latest) · [Releases](https://github.com/Issacy/cursor-tab/releases)
+[简体中文](README.zh-CN.md) · [Download VSIX](https://github.com/Issacy/cursor-tab/releases/latest) · [All releases](https://github.com/Issacy/cursor-tab/releases)
 
-An unofficial Cursor Tab extension for **desktop VS Code**. Accept inline completions with Tab, jump to the next edit in the current file or another file, and review changes before applying them. Sign in through your browser with a Cursor account that has Tab access. You don't need the Cursor editor, a proxy, Java or Node.js to use the VSIX.
+An unofficial Cursor Tab extension for VS Code with fill-in-the-middle (FIM) completions, next edit suggestions (NES), and cross-file navigation.
 
-![VS Code showing a suggested multiline Bash edit beside the original line](docs/inline-edit.png)
+**Requirements** — VS Code 1.100+ on desktop and a Cursor account with Tab access. No Cursor editor, separate Java or Node.js runtime, or proxy service is required.
 
-*Native edit preview in VS Code with a simulated suggestion. The preview uses VS Code's optional proposed API.*
+![VS Code showing a diff for a multiline Bash edit](docs/inline-edit.png)
+
+*Native NES diff preview with simulated data. Requires the [VS Code Proposed API](#vs-code-proposed-api).*
 
 ## Installation and updates
 
-Use desktop VS Code 1.100 or later. For remote workspaces, install Cursor Tab and sign in on your local machine. Requests use your local credentials and network, even for remote files and terminals.
+**Choose one** installation method. For remote workspaces, install the extension and sign in on the local machine only.
 
-### Install manually
+<details>
+<summary>Install and update the VSIX manually</summary>
 
-Download the `.vsix` asset from the [latest release](https://github.com/Issacy/cursor-tab/releases/latest). In the Extensions view, choose **… → Install from VSIX…** and select the file. Repeat to upgrade.
+Download the `.vsix` from [GitHub Releases](https://github.com/Issacy/cursor-tab/releases/latest). In the Extensions view, select **… → Install from VSIX…**. Repeat with a newer VSIX to upgrade.
 
-### Install with VSIX Manager
+</details>
 
-Install [VSIX Manager](https://marketplace.visualstudio.com/items?itemName=zokugun.vsix-manager). Merge the following into your user `settings.json`. If you already use `vsix.extensions`, append the entry and keep the others. Synchronizing can uninstall managed extensions omitted from the list.
+<details>
+<summary>Install and update with VSIX Manager</summary>
+
+Install [VSIX Manager](https://marketplace.visualstudio.com/items?itemName=zokugun.vsix-manager) and merge the following configuration into your user `settings.json`. Append to any existing `vsix.extensions` list. Synchronization may uninstall managed extensions omitted from the list.
 
 ```json
 {
@@ -27,32 +33,32 @@ Install [VSIX Manager](https://marketplace.visualstudio.com/items?itemName=zokug
 }
 ```
 
-- **First install** — Press F1 and run **VSIX Manager: Synchronize extensions**. The [built-in GitHub source](https://github.com/zokugun/vscode-vsix-manager#github) finds the latest release.
-- **Later updates** — Run **VSIX Manager: Update only installed extensions**. These settings alone do not schedule updates.
+Run the appropriate command from the Command Palette (<kbd>F1</kbd>). This configuration does not schedule automatic updates.
 
-**Why reload the window?** On VS Code 1.151.0, restarting just the extension host after a VSIX upgrade can leave command titles in English. The optional `vsix.restart.mode` setting above tells VSIX Manager to reload the window when it detects a restart is needed. It applies to all managed extensions.
+| Operation | Command |
+| --- | --- |
+| Install the latest release from the [built-in GitHub source](https://github.com/zokugun/vscode-vsix-manager#github) | **VSIX Manager: Synchronize extensions** |
+| Update installed, managed extensions only | **VSIX Manager: Update only installed extensions** |
 
-The confirmation prompt only warns that a reload may occur. If command titles still appear in the wrong language, run **Developer: Reload Window** manually.
+**Window reloads and command localization**
 
-<details>
-<summary>Already installed Cursor Tab manually?</summary>
+In VS Code 1.151.0, restarting only the extension host after an upgrade can leave command titles in English. The optional `vsix.restart.mode` setting applies to all managed extensions. With `reload-windows`, VSIX Manager reloads the window only when a restart is required. If command titles still differ from the display language, run **Developer: Reload Window**.
 
-VSIX Manager 0.13.0 matches installed extensions by ID during adoption. The GitHub entry identifies a repository, so synchronizing alone can leave Cursor Tab marked as `unmanaged`.
+**Adopting a manual installation**
 
-1. Temporarily use `"Issacy.cursor-tab"` as the Cursor Tab entry in `vsix.extensions`. Save the file.
-2. Run **VSIX Manager: Adopt unmanaged extensions**. Review the list and confirm that it includes `Issacy.cursor-tab` before accepting.
-3. Replace that entry with `"github:Issacy/cursor-tab"` and save. Run **VSIX Manager: Update only installed extensions** to check GitHub Releases.
+VSIX Manager 0.13.0 identifies local installations by extension ID and checks for updates by repository name. If Cursor Tab remains `unmanaged` after synchronization, use the following procedure.
 
-</details>
+1. Temporarily set the Cursor Tab entry in `vsix.extensions` to `"Issacy.cursor-tab"` and save.
+2. Run **VSIX Manager: Adopt unmanaged extensions**. Verify that the list includes `Issacy.cursor-tab` before confirming.
+3. Restore `"github:Issacy/cursor-tab"`, save, and run **VSIX Manager: Update only installed extensions**.
 
-<details>
-<summary>GitHub returns 403 (rate limit exceeded)</summary>
+**GitHub API rate limits (`403 rate limit exceeded`)**
 
-[GitHub's REST API limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) allow 60 unauthenticated requests per hour per public IP. A shared proxy or VPN can exhaust that quota. You can wait for the reset, install manually, or use a token for the usual authenticated limit of 5,000 requests per hour per account.
+[GitHub's REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) allows 60 unauthenticated requests per hour per public IP. Clients sharing a proxy or VPN exit share that limit. After reaching the limit, wait for the reset, install the VSIX manually, or authenticate with a personal access token (typically 5,000 requests per hour per account).
 
-1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with read-only access to public repositories. Set it as the user environment variable `VSIX_GITHUB_TOKEN` on each machine. Keep the token out of `settings.json`.
-2. Fully quit VS Code and reopen it to pick up the variable. VSIX Manager 0.13.0 does not automatically use your VS Code GitHub sign-in. If the variable is missing, requests remain anonymous.
-3. Add the source below to `vsix.sources` and replace `github:Issacy/cursor-tab` with `gh:Issacy/cursor-tab` in `vsix.extensions`. Retry the install or update command.
+1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with read-only access to public repositories. Store it in the user environment variable `VSIX_GITHUB_TOKEN` on each machine. Keep the token out of `settings.json`.
+2. Fully restart VS Code to load the environment variable. VSIX Manager 0.13.0 does not reuse VS Code's GitHub session. Requests remain unauthenticated if the variable is missing.
+3. Merge the following source configuration, replace the original entry with `gh:Issacy/cursor-tab`, and retry the installation or update.
 
 ```json
 {
@@ -68,90 +74,187 @@ VSIX Manager 0.13.0 matches installed extensions by ID during adoption. The GitH
 
 </details>
 
-## Get started
+## Quick start
 
-**What gets sent to Cursor?** Editor requests include **text from the active file, including unsaved changes**, along with the file path, language and cursor position. Smaller files are sent in full. Requests can also include recent edits (including deleted text), diagnostics and visible snippets from other files. See [Data and access](#data-and-access) for the large-file policy. Editor suggestions are off by default. Enabling them covers all trusted windows, including remote and virtual workspaces. Turn them off before editing sensitive code.
+> **Data sent to Cursor** — Editor suggestions are off by default. Once enabled, they apply to all trusted windows, including remote and virtual workspaces. Requests include document text and unsaved changes, and may include deleted text and snippets from other files. Disable suggestions before editing sensitive content. See [Data and access](#data-and-access).
 
-1. Open a file or create a new document in a trusted window. You can skip the proposed API prompt and still use editor suggestions. See [Optional VS Code APIs](#optional-vs-code-apis) before granting access.
-2. Press F1, run **Cursor Tab: Sign In via Browser**, and approve the login in your browser.
-3. If the status bar shows **Off**, click it and confirm to enable editor suggestions. If it already shows **On**, you can start typing.
-4. Make sure VS Code's inline suggestions are enabled. Type a few characters and pause for 250 ms, or run **Cursor Tab: Request Suggestion**.
+1. Open a code file in a trusted window with VS Code inline suggestions enabled. Basic suggestions require no Proposed API access.
+2. Open the Command Palette (<kbd>F1</kbd>), run **Cursor Tab: Sign In via Browser**, and authorize the extension.
+3. If the status bar shows **Off**, select it and confirm to enable editor suggestions.
+4. Edit the document or run **Cursor Tab: Request Suggestion** to trigger a prediction. Press <kbd>Tab</kbd> to accept an inline completion.
 
-The extension uses an unofficial protocol. A successful login does not guarantee Tab access. Standalone files and untitled documents work without a workspace folder. VS Code provides a workspace-relative path for project files and may return an absolute path for standalone files.
+## Editor suggestions and navigation
 
-## Working with suggestions
+Cursor Tab uses a single `StreamCpp` request for FIM and NES. An insertion at the caret appears as an inline completion. Other edits appear as diffs. A navigation hint moves the caret without changing the code.
 
-`cursorTab.editor.enabledLanguages` controls automatic inline and next edit suggestions independently of GitHub Copilot. The defaults are `{ "*": true, "plaintext": false, "markdown": false, "scminput": false }`. A specific VS Code language ID overrides `*`. **Cursor Tab: Request Suggestion** bypasses only the language setting. After you accept the last edit, automatic predictions resume only in enabled languages.
+| Feature | Shortcut | Behavior |
+| --- | --- | --- |
+| Inline completion (FIM) | <kbd>Tab</kbd> | Inserts the suggestion. Partial acceptance by word or line and typing a matching prefix both preserve the remaining text. |
+| Next edit suggestion (NES) | <kbd>Tab</kbd> | Jumps to the edit for review. Press again to apply. At the target, one press applies the edit. |
+| Cursor prediction | <kbd>Tab</kbd> | Jumps to the first non-whitespace character on the indicated line. Targets can be on adjacent lines or in other files. |
+| Cancellation | <kbd>Esc</kbd> | Dismisses the preview and cancels pending requests. Applied edits can be undone individually. |
 
-| When you see | What to do |
+Suggestion lists and snippet navigation take priority. <kbd>Tab</kbd> accepts next edits and jumps even at the start of a line or within indentation. Press <kbd>Esc</kbd> to dismiss the suggestion and restore the default behavior of <kbd>Tab</kbd>.
+
+Without native previews, hover over an edit to compare changes. Navigating to a long or multiline edit opens the preview automatically.
+
+<details>
+<summary>Streaming, cross-file navigation, and suggestion caching</summary>
+
+- **Streaming** — One response can contain several edits and jumps. Cursor Tab can display the first edit while the response is still streaming. Moving the caret away or typing conflicting text cancels the remaining suggestions. Moving the caret alone does not trigger a request.
+- **Navigation** — Cursor Tab offers the first jump in each sequence of consecutive targets. After a jump, it skips further jumps until the next edit, including in the follow-up response. Accepted edits that add or remove lines shift later targets in the same file.
+- **Follow-up predictions** — A jump within the same file reuses queued edits when available. Otherwise, Cursor Tab requests a prediction at the destination. Accepting the last edit also triggers a prediction if no jump is pending.
+- **Cross-file navigation** — Accepting `Tab → lib/callee.ts:42` opens the file at line 42 or switches to the editor group already showing it. If the file is visible and Cursor requests a follow-up, prediction can start when you accept the preceding edit. If opening the file takes more than three seconds, the extension displays a warning and continues waiting.
+- **Diagnostics** — If a follow-up returns no edits, a new error on or adjacent to the caret line within two seconds of acceptance can trigger one retry.
+- **Suggestion cache** — The extension tracks up to five pending predictions across up to six same-line insertions each. If the input matches a prediction before the next request, only the remaining text is shown. <kbd>Esc</kbd>, switching editors, or incompatible edits clear the cache.
+
+</details>
+
+## VS Code Proposed API
+
+Availability depends on the VS Code version and the permissions granted to Cursor Tab.
+
+| Proposed API | Feature |
 | --- | --- |
-| Inline text at the cursor | Press **Tab** to accept it. Type a matching prefix or accept a word or line to keep the remaining suggestion. |
-| A change elsewhere in the file | Press **Tab** to jump to the edit, review it, then **Tab** to apply. If you're already at the edit, one press applies it. |
-| A hint such as `Tab → lib/callee.ts:42` | Press the indicated shortcut to focus the file at the first non-whitespace character on that line. Review the new suggestion before accepting it. |
-| A pending edit or jump | Follow the displayed shortcut. For ordinary edits with only whitespace before the caret, **Tab** still indents. Press **Ctrl+Alt+]** (**Cmd+Alt+]** on macOS) instead. Cursor jumps have their own shortcut hint. |
-| An unwanted suggestion | Press **Esc** to dismiss it or cancel a pending request. Undo each accepted edit separately. Suggestion lists and snippet navigation take priority. |
+| `inlineCompletionsAdditions` | Native diff previews and optional suppression of GitHub Copilot inline completions and NES in documents where Cursor Tab is active. Copilot settings remain unchanged. |
+| `terminalCompletionProvider` | Suggestions in the integrated terminal’s native completion list. Enable terminal suggestions separately. |
 
-A response can contain several edits. You can accept the first complete edit while others are still arriving. A jump within or across files can appear on its own or after the last edit. The extension checks the target in the background, reuses visible splits and only changes focus on acceptance. If Cursor explicitly requests a follow-up after an accepted edit, a visible target can start its prediction before you jump. Otherwise the target request starts on arrival. Without a jump, the last accepted edit triggers a prediction in the updated file. If the continuation has no suggestion, a new error on the caret line or an adjacent line within two seconds can trigger one retry. Moving away or typing something different discards pending edits.
+1. Select **Enable** on first launch or run **Cursor Tab: Enable Proposed API**.
+2. Confirm the change. Cursor Tab backs up `product.json` in extension storage and updates only its own entry in the VS Code installation. Windows may request User Account Control (UAC) approval to elevate PowerShell for this write.
+3. Select **Quit VS Code** and relaunch, or select **Later** to apply the change on the next full restart.
 
-Moving the caret alone does not request a suggestion. A nonmodal warning appears if loading the target or switching editors takes more than three seconds. The jump continues to wait.
+VS Code updates may reset permissions. For a read-only installation, quit VS Code completely and try `code --enable-proposed-api=issacy.cursor-tab`.
 
-Run **Cursor Tab: Options** to toggle editor suggestions, terminal suggestions, Copilot exclusion, API reminders or debug logging. Commands and menus support English and Simplified Chinese.
+## Terminal suggestions
 
-## Optional VS Code APIs
+Terminal suggestions have a separate on/off setting that persists across restarts. VS Code controls when the suggestion list opens. Cursor Tab registers no extra trigger characters.
 
-On first launch, choose **Enable** or run **Cursor Tab: Enable Proposed API** later. With your consent the extension backs up the local VS Code installation's `product.json` in extension storage and adds its own entry for `inlineCompletionsAdditions` and `terminalCompletionProvider`. If Windows denies write access, a UAC prompt asks for permission to run Windows PowerShell just for this update. VS Code keeps its current permissions. You can cancel and retry later. After a successful update, choose **Quit VS Code** to close all windows, then launch VS Code again. Choose **Later** to keep working until your next full restart. An update may reset the grants. **Don't Ask Again** turns off `cursorTab.remindProposedApi`. On a read-only installation try launching with `code --enable-proposed-api=issacy.cursor-tab` after quitting. API availability varies by VS Code build.
+> **Command privacy** — Cursor receives the entire command line, including passwords and tokens in arguments. Disable terminal suggestions before entering sensitive commands.
 
-- **Native edit previews**. With `inlineCompletionsAdditions` and inline suggestions enabled, VS Code shows edits directly in the editor. Otherwise, hover over the edit to compare the original and proposed code. A popup opens when you jump to a long or multiline edit. Highlighting depends on the file language and theme.
-- **Copilot**. With the inline API available, `cursorTab.excludeCopilot` defaults to true. Cursor Tab asks VS Code to exclude Copilot inline and next edit suggestions while Cursor Tab is enabled for the active document. Turning off editor suggestions releases the exclusion. Your Copilot settings stay unchanged.
-- **Terminal**. Off by default. After signing in, run **Cursor Tab: Toggle Terminal Suggestions** in a trusted window. This changes the user setting `cursorTab.terminal.enabled` across restarts, independently of the editor switch. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`. In a new integrated PowerShell or Bash terminal, type `git lo` and press Ctrl+Space. Look for **Cursor Tab** in the native suggestion list and press Tab to insert. Review the command before running it. Keep `terminal.integrated.suggest.runOnEnter` set to `never` to avoid executing on acceptance with Enter.
+1. Grant `terminalCompletionProvider` access. Enable VS Code shell integration and `terminal.integrated.suggest.enabled`.
+2. Sign in and run **Cursor Tab: Toggle Terminal Suggestions** in a trusted window.
+3. In a new PowerShell or Bash terminal, type `git lo` and press <kbd>Ctrl+Space</kbd>. Select a Cursor Tab suggestion and press <kbd>Tab</kbd> to insert it.
 
-Terminal requests send the current line **including arguments**, caret position and a synthetic shell filename/language. No terminal output, history or working directory is added. Only single-line insertions at the caret are offered. **The command line is sent verbatim, including passwords and tokens.** Turn off terminal suggestions before typing sensitive commands. Shell integration, network latency and model output affect availability.
+Cursor Tab offers at most one suggestion per request. It uses the first valid insertion at the original caret and keeps only the first line. It skips replacements, edits elsewhere, and insertions whose first line is blank or contains control characters. Existing arguments after the caret are preserved.
+
+Set `terminal.integrated.suggest.runOnEnter` to `never` to review commands before execution.
+
+## Settings
+
+Run **Cursor Tab: Options** for common settings or search for `cursorTab` in VS Code user settings. Commands and menus support English and Simplified Chinese.
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `cursorTab.editor.enabled` | `false` | Enables FIM and NES globally for workspace files, standalone files, and untitled documents. |
+| `cursorTab.terminal.enabled` | `false` | Enables integrated terminal suggestions. |
+| `cursorTab.excludeCopilot` | `true` | Suppresses Copilot suggestions when `inlineCompletionsAdditions` is available. |
+| `cursorTab.remindProposedApi` | `true` | Prompts for missing Proposed API permissions at startup. **Don't Ask Again** disables the prompt. |
+| `cursorTab.editor.debounceMs` | `250` | Shared debounce interval for automatic editor suggestions and terminal requests in milliseconds. Set to `0` for immediate requests. Manual editor requests and follow-up predictions bypass this delay. |
+
+Both providers use a 10-second request timeout starting after debounce. Undo and redo trigger predictions like ordinary edits. Multiple cursors, active selections, and multi-change events suppress automatic predictions.
+
+### Language settings and file exclusions
+
+`cursorTab.editor.enabledLanguages` controls automatic suggestions independently of Copilot. Specific VS Code language IDs override `*`. Plain text, Markdown, and source control input boxes default to manual requests only. Manual requests bypass the language setting, but follow-up predictions still respect it.
+
+`cursorTab.editor.excludeGlobs` matches file paths for both automatic and manual requests. A custom list replaces all defaults. Set it to `[]` to disable exclusions. The defaults may miss sensitive files such as SSH private keys.
+
+**Default configuration**
+
+```json
+{
+  "cursorTab.editor.enabledLanguages": {
+    "*": true,
+    "plaintext": false,
+    "markdown": false,
+    "scminput": false
+  },
+  "cursorTab.editor.excludeGlobs": [
+    "**/.env*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.cert",
+    "**/*.crt",
+    "**/.dev.vars",
+    "**/secrets.yml"
+  ]
+}
+```
+
+### File length and context window
+
+Lengths count UTF-16 code units, including line breaks. Cursor Tab sends the full document below the threshold, trims it at or above the threshold, and skips files over the limit.
+
+| Setting | Default | Range and behavior |
+| --- | ---: | --- |
+| `cursorTab.editor.maxFileChars` | 5,000,000 | File limit, from the trimming threshold to 5,000,000. Legacy value `0` selects the maximum. |
+| `cursorTab.editor.largeFileThresholdChars` | 50,000 | Trimming threshold, from 1 to 50,000. |
+| `cursorTab.editor.largeFileContextRadius` | 300 | Context radius, from 0 to 300 lines. Setting `0` keeps text only on the caret line. |
+
+A positive radius retains up to twice that many lines (600 by default), shifting the window at file boundaries. Other lines retain only line breaks. Edits use the full local document. The radius does not limit history, diagnostics, or other file snippets.
 
 ## Data and access
 
-`cursorTab.editor.debounceMs` controls how long the editor waits after the last keystroke before requesting an automatic suggestion. The default is 250 ms. Set it to `0` to request immediately. Manual requests, predictions after acceptance and terminal suggestions keep their own timing.
+### Request contents
 
-While you type, Cursor Tab keeps up to five recent in-flight predictions in memory and checks up to six consecutive same-line insertions per prediction. If you have already typed part of a suggestion, only the remaining edit appears. A hit before the typing delay expires saves a request. Otherwise the normal request proceeds. Esc, changing editors and incompatible edits discard the candidates. Look for `event=cache-hit` in the debug log.
+Remote workspaces also use local credentials and network connections.
 
-| Editor setting | Default | Effective range |
-| --- | ---: | --- |
-| `cursorTab.editor.maxFileChars` | 5,000,000 | The threshold through 5,000,000. Larger files are skipped. Legacy zero uses 5,000,000. |
-| `cursorTab.editor.largeFileThresholdChars` | 50,000 | 1 to 50,000. Trimming starts at this length. |
-| `cursorTab.editor.largeFileContextRadius` | 300 | 0 to 300 lines. Zero keeps only the caret line. |
+| Source | Data sent to Cursor |
+| --- | --- |
+| Current document | Text including unsaved edits, path, language, and caret position. Paths outside the workspace may be absolute. |
+| Edit history | Up to 90 recent edits across files, including deleted text. |
+| Diagnostics | Up to 10 errors in the current file and up to 10 unresolved errors recorded in the last 20 seconds. |
+| Other documents | Depending on Cursor's configuration, paths, line ranges, and visible code from other editor groups and files viewed in the last 15 minutes. |
+| Integrated terminal | Command line, caret position, synthetic filename, and shell language. Excludes terminal output, command history, working directory, and editor context. |
 
-Lengths count UTF-16 code units, including line breaks. Smaller files are sent in full. A positive radius keeps up to twice that many lines, shifting the window at either end. Other lines retain their line breaks. Edits use the complete local document. History, diagnostics and other file snippets are independent of the radius.
+Background collection respects language, file length, and exclusion settings. The in-memory cache may retain the last visible snippets of closed files. Signing out or disabling editor suggestions clears the window’s cache.
 
-The same request can include up to 90 recent edits across files, plus up to 10 current errors and 10 still unresolved errors seen in the active file in the last 20 seconds. Cursor's background configuration controls whether other visible editors and files viewed in the last 15 minutes are included. Previous views can supply just their paths and ranges or also the visible text. The extension uses editor buffers and the last observed view for closed files. It keeps this context in memory for the current window and clears it on sign-out or when editor suggestions are disabled. Background context follows the language, size and file exclusions. Terminal requests carry no editor context.
+### Authentication and credentials
 
-The user setting `cursorTab.editor.excludeGlobs` defaults to `**/.env*`, `**/*.pem`, `**/*.key`, `**/*.cert`, `**/*.crt`, `**/.dev.vars` and `**/secrets.yml`. Your list replaces these patterns immediately. Set it to `[]` to disable file exclusions. Patterns match the path returned by VS Code. Files such as SSH private keys may fall outside the defaults.
-
-Browser approval is polled for up to three minutes. The extension keeps the access token in VS Code SecretStorage and never reads a Cursor profile. **Cursor Tab: Sign Out Locally** removes the local token and switches off editor suggestions. It does not revoke a browser session. There is no automatic token refresh. If access is denied, suggestions pause. Check your account's Tab access and sign in again if needed.
+Browser authorization times out after three minutes. Cursor Tab uses VS Code’s `SecretStorage` and does not read the local Cursor profile or refresh tokens automatically. **Cursor Tab: Sign Out Locally** removes the token and disables editor suggestions without ending the browser session.
 
 ## Troubleshooting
 
-- **No suggestions appear.** Check that you are signed in, the status bar shows **On**, and the window is trusted. Turn on debug logging, type in the editor and pause. A manual request bypasses the language setting. Skips appear only in the log. Look for `result=language` for a disabled language, `result=protected-file` for a matching exclusion pattern or `result=size` for a document over the limit. Try pausing other completion providers.
+Run **Cursor Tab: Toggle Debug Logging** to record events in **Output → Cursor Tab** for the current window. Toggle again or reload to stop. **Cursor Tab: Show Debug Log** only opens the panel. Logs omit source code, paths, commands, suggestion text, credentials, and raw errors.
 
-### Debug logging
+| Symptom | Diagnosis |
+| --- | --- |
+| Requests rejected after sign-in | Check Tab access and token expiry. The server may reject requests using the unofficial protocol even after successful sign-in. |
+| No editor suggestions | Verify workspace trust, **On** in the status bar, one caret, and no selection. Run **Cursor Tab: Request Suggestion** and inspect `result`. |
+| Only manual requests work | `result=language` indicates a disabled language. Check `cursorTab.editor.enabledLanguages`. |
+| All requests skipped | `result=protected-file` indicates a file exclusion. `result=size` indicates a file above the limit. |
+| Terminal suggestions require manual triggering | Check `providerRegistered`, `suggest`, and `quickSuggestions` in `env`. For suggestions after the command name, check `arguments` under `terminal.integrated.suggest.quickSuggestions`. |
 
-Run **Cursor Tab: Toggle Debug Logging** or select **Debug logging** in **Cursor Tab: Options**. The same action turns it off. Enabling opens **Output → Cursor Tab** immediately. **Cursor Tab: Show Debug Log** only opens the output. Logging applies only to this window and turns off on reload or restart. The previous setting `cursorTab.verbose` is ignored. Turning logging off leaves existing output intact.
+<details>
+<summary>Debug log fields and events</summary>
 
-The opening `env` lines show versions, workspace trust, sign-in state, editor settings and terminal registration. If terminal suggestions only appear on demand, check `providerRegistered`, `suggest`, `quickSuggestions` and `suggestOnTriggerCharacters`. A `terminal-suggestion` result confirms a handoff to VS Code. The extension cannot observe whether the terminal menu appeared. For `terminal-filtered`, check `reason` for issues such as `multiline` or `replacement`.
+`env` records versions, sign-in status, workspace trust, and suggestion settings. Use the request number to correlate events and `event=preview` to trace preview state.
 
-Each request has a local number, trigger, elapsed milliseconds, HTTP status when available, frame counts, candidates and edits. `no-frames` means only the stream ending arrived. `cursor-only` indicates a cursor target without an edit. Look for `jump-ready`, `jump-accepted` or `jump-skipped` and the related `jump` request. `no-text` indicates other frames without text. `empty-text` and `unchanged` indicate no applicable change. For failures check `stage`. An `inline` result means an inline suggestion was requested from VS Code. Display still depends on the editor.
+Timings are in milliseconds. A dash (`-`) indicates an unavailable measurement. Editor timing starts after the debounce interval. Terminal timing starts when VS Code invokes the completion provider.
 
-The editor and terminal share an HTTP/2 connection for the same account in one window. It closes after 30 seconds idle. `connection=new` or `connection=reused` identifies the session used for a request. `headersMs`, `firstEditMs`, `firstPresentMs` and `ms` measure elapsed time from request start to the response headers, first complete candidate with a text field, first preview request and completion of processing. These times exclude the editor debounce. `firstShownMs` comes from the optional inline display callback and may arrive after the result line. A dash means no measurement was available.
+| Field or event | Meaning |
+| --- | --- |
+| `stage`, `http` | Request stage and HTTP status. Network failures may include codes such as `ECONNRESET`. |
+| `connection`, `connectMs` | HTTP/2 connection reuse and setup time. Connections shared by the same account within a window close after 30 seconds of inactivity. |
+| `headersMs`, `firstDataMs`, `firstEditMs` | Time to response headers, first data chunk, and first complete candidate with text. |
+| `firstPresentMs`, `firstShownMs`, `ms` | Time to first preview submission, first display callback, and end of processing. The callback may arrive after the result is logged. |
+| `debounceMs`, `inputToShownMs` | Debounce interval and total time from input to display callback. |
+| `chars`, `sentChars` | Original and transmitted UTF-16 lengths. Lines and columns are one-based. Edit offsets are zero-based and account for preceding edits. |
+| `no-frames`, `no-text`, `empty-text`, `unchanged` | End frame only, missing text field, empty text, or unchanged content, respectively. |
+| `cursor-only`, `jump-ready`, `jump-accepted`, `jump-skipped` | Position-only prediction, navigation hint available, jump accepted, or jump skipped. |
+| `inline-provided`, `inline-shown` | Submission to VS Code and confirmation of display. `visibility=unavailable` indicates that no display callback is available. |
+| `edit=2/3`, `edit-matched`, `accepted` | `2/3` indicates the second of three edits. The total is `?` while streaming. Typing can trigger `edit-matched`. Only `accepted` confirms acceptance. |
+| `cache-hit`, `continuation start parent=12` | Cached suggestion reused or follow-up prediction triggered by request 12. |
+| `fallback=caret` | A subsequent range overlapped, was invalid, or lacked text. Only validated consecutive insertions at the caret remain. |
+| `terminal-suggestion`, `terminal-filtered` | Suggestion submitted to VS Code or filtered for the specified `reason`. The extension cannot confirm whether the terminal displayed the list. |
 
-`chars` and `sentChars` show the original and transmitted text lengths in UTF-16 units. For automatic editor suggestions, `debounceMs` measures the wait after typing and `inputToShownMs` includes it through the first display callback. Terminal timings start at provider invocation and include its debounce. `connectMs` measures new connection setup. `firstDataMs` measures time to the first response body chunk. Known network errors include a code such as `ECONNRESET`.
+</details>
 
-Follow `event=preview` through trigger, handoff, display and dismissal. `visibility=unavailable` means there is no display callback. `edit=2/3` identifies the second edit of three. The total is `?` while streaming. `edit-matched` can also mean you typed the same text. Only a confirmed acceptance logs `accepted`. Follow `continuation start parent=12` back to request #12.
+## Development
 
-Match entries by request number. The caret and inclusive line spans are one-based. Parentheses show text lengths. Edit offsets are zero-based UTF-16 positions in each successive document. For example, `candidate=2 issue=overlap` indicates a conflicting second range. If a later range overlaps, extends past the document or lacks text, `fallback=caret` indicates that only verified consecutive insertions starting at the caret are offered. The rest are discarded. `inline-provided` records a handoff to VS Code. With the inline completions proposal enabled, `inline-shown` records VS Code reporting that it showed the suggestion.
+### Local build
 
-Logs omit source, paths, commands, suggestion contents, tokens and raw errors. Turning logging off stops new entries without erasing prior output.
-
-## Build
-
-Use JDK 17, Node.js 22.12+ and npm. On Windows use `.\gradlew.bat` in the first command.
+Use JDK 17, Node.js 22.12+, and npm. Run from the repository root. On Windows, replace `./gradlew` with `.\gradlew.bat`.
 
 ```sh
 ./gradlew :core:allTests :core:jsNodeProductionLibraryDistribution
@@ -161,24 +264,27 @@ npm test
 npm run package
 ```
 
-Run `npm run icons` in `vscode/` to regenerate the extension PNG and the monochrome status bar font from the artwork in `assets/`.
+The VSIX is written to `vscode/`. Rebuild the Kotlin/JS library after Kotlin changes. Run `npm run icons` in `vscode/` to regenerate icons.
 
-The Kotlin Multiplatform core maintains versioned document mirrors, builds edit history, clips large files and maps streamed replacements to UTF-16 edits. VS Code runs this work in a bundled Node worker. After the initial snapshot the extension sends local edits to the worker, resynchronizing if a version is missed. Each prediction still sends its usual context to Cursor. No separate service or runtime is required.
+### Core architecture
 
-Rebuild the JS distribution after changing Kotlin. The JVM adapter runs the same engine on a coroutine dispatcher. A JetBrains plugin is planned.
+The Kotlin Multiplatform (KMP) core tracks document versions, computes edit history, trims context, and resolves edit positions. The VS Code extension runs the Kotlin/JS library in a Node.js worker thread. The JVM implementation uses coroutines.
 
-## Acknowledgements
-
-Thanks to the [Cursor](https://cursor.com/) team for building Cursor Tab. The way Tab lets you accept a suggestion and jump to the next edit inspired this project.
-
-Thanks to these projects for the protocol examples, editor interaction ideas and browser login flow, respectively.
-
-- [neocursor.nvim](https://github.com/teocns/neocursor.nvim)
-- [Unify Chat Provider (UCP)](https://github.com/smallmain/vscode-unify-chat-provider)
-- [pi-cursor-oauth](https://github.com/kenryu42/pi-cursor-oauth)
-
-Independent community project. No affiliation with Cursor. [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+The extension host sends an initial document snapshot to the worker, followed by incremental changes. A version gap triggers a fresh snapshot. This synchronization is local. Requests to Cursor still follow the [context window settings](#file-length-and-context-window).
 
 ## Roadmap
 
-- [ ] Support Cursor File Sync with versioned incremental updates after initial synchronization.
+- [ ] Integrate Cursor File Sync to send incremental changes by document version after initial synchronization.
+- [ ] Build a JetBrains plugin on the JVM implementation of the KMP core.
+
+## Acknowledgements
+
+Thanks to the [Cursor](https://cursor.com/) team for creating Cursor Tab and inspiring this extension's follow-up predictions and cross-file navigation.
+
+- [neocursor.nvim](https://github.com/teocns/neocursor.nvim) for protocol examples
+- [Unify Chat Provider (UCP)](https://github.com/smallmain/vscode-unify-chat-provider) for VS Code interaction patterns
+- [pi-cursor-oauth](https://github.com/kenryu42/pi-cursor-oauth) for the browser authorization flow
+
+## License and disclaimer
+
+Independent project with no affiliation with Cursor. [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)

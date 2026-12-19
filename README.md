@@ -54,6 +54,8 @@ Terminal requests send the current line **including arguments**, caret position 
 
 `cursorTab.editor.debounceMs` controls how long the editor waits after the last keystroke before requesting an automatic suggestion. The default is 250 ms. Set it to `0` to request immediately. Manual requests, predictions after acceptance and terminal suggestions keep their own timing.
 
+While you type, Cursor Tab keeps up to five recent in-flight predictions in memory and checks up to six consecutive same-line insertions per prediction. If you have already typed part of a suggestion, only the remaining edit appears. A hit before the typing delay expires saves a request. Otherwise the normal request proceeds. Esc, changing editors and incompatible edits discard the candidates. Look for `event=cache-hit` in the debug log.
+
 | Editor setting | Default | Effective range |
 | --- | ---: | --- |
 | `cursorTab.editor.maxFileChars` | 5,000,000 | The threshold through 5,000,000. Larger files are skipped. Legacy zero uses 5,000,000. |

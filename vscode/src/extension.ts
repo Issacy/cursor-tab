@@ -1,3 +1,4 @@
+import { SuggestionCache } from './suggestionCache';
 import { fileLimits } from './limits';
 import { Minimatch } from 'minimatch';
 import { createPreview } from './preview';
@@ -20,8 +21,11 @@ type Debounce = {
     start: number;
     end: number;
     anchor?: number;
+    awaitingCaret?: boolean;
 };
 type Batch = {
+    sent?: boolean;
+    typedPrefix?: string;
     target?: CursorTarget;
     paths?: string[];
     originalLine: number;
@@ -75,6 +79,7 @@ export function activate(context: vs.ExtensionContext) {
     const setEnabled = (value: boolean) => config().update('editor.enabled', value, vs.ConfigurationTarget.Global);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let debounce: Debounce | undefined;
+    const cache = new SuggestionCache<Batch>();
     let active: Batch | undefined;
     let lint: { batch: Batch; until: number; known: Set<string>; changed: boolean } | undefined;
     let signingIn: AbortController | undefined;
@@ -181,7 +186,8 @@ export function activate(context: vs.ExtensionContext) {
         trace.cancelled(cause);
     }
 
-    function clear(hideInline = false, cause: CancelCause = 'reset') {
+    function clear(hideInline = false, cause: CancelCause = 'reset', keepCache = false) {
+        if (!keepCache) cache.clear(cause);
         lint = undefined;
         clearTimeout(timer);
         if (debounce) cancelWait(debounce, cause);
@@ -427,6 +433,7 @@ export function activate(context: vs.ExtensionContext) {
             !atAnchor(batch) || !eligible(editor)) {
             return clear(true, 'editor-changed');
         }
+        if (queue.length || batch.done) cache.clear('superseded');
         if (queue.length) {
             lint = undefined;
             if (batch.accepted) trace?.event('next-queued', batch.accepted + 1);
@@ -464,7 +471,8 @@ export function activate(context: vs.ExtensionContext) {
             const enabled = workspace.getConfiguration('editor', doc).get('inlineSuggest.enabled', true);
             kind = canUseInlineEdits && enabled ? 'edit' : 'decoration';
         }
-        pending = { editor, version: doc.version, queue, kind, trace, index: batch.accepted + 1 };
+        pending = { editor, version: doc.version, queue, kind, trace, index: batch.accepted + 1,
+            prefix: batch.accepted === 0 ? batch.typedPrefix : undefined };
         trace?.presented(kind, pending.index, kind !== 'decoration' && canUseInlineEdits);
         if (inline) {
             setContext('inline', true);
@@ -529,6 +537,19 @@ export function activate(context: vs.ExtensionContext) {
         } catch { if (pending === p) clear(false, 'apply-failed'); }
     }
 
+    function restoreSuggestion(editor: vs.TextEditor) {
+        if (cache.empty || pending || (!debounce && (!active || active.done || active.first)) ||
+            editor !== window.activeTextEditor || skipReason(editor, true)) return false;
+        const hit = cache.take(editor);
+        if (!hit) return false;
+        clear(false, 'superseded');
+        active = hit.batch;
+        active.typedPrefix = hit.prefix;
+        setContext('active', true);
+        showNext(active);
+        return true;
+    }
+
     async function request(editor: vs.TextEditor, origin: EditorOrigin = 'auto', parent?: Trace, inputAt?: InputTime,
         options?: { early?: { owner: Batch; position: vs.Position }; priority?: ReadonlySet<string>; lintUntil?: number }) {
         const early = options?.early;
@@ -543,7 +564,7 @@ export function activate(context: vs.ExtensionContext) {
         }
         trace?.start();
         if (!early) {
-            clear(true, 'superseded');
+            clear(true, 'superseded', origin === 'auto');
             setContext('active', true);
         }
         const controller = new AbortController();
@@ -556,7 +577,7 @@ export function activate(context: vs.ExtensionContext) {
             active = batch;
             update(vs.l10n.t('Predicting…'));
         }
-        const current = () => active === batch || active?.early === batch;
+        const current = () => active === batch || active?.early === batch || cache.has(batch);
         try {
             const token = await readToken();
             if (!token || !current()) return trace?.failure(signal, false);
@@ -576,6 +597,7 @@ export function activate(context: vs.ExtensionContext) {
                 batch.paths = [path, ...context.additionalFiles.map(f => f.relativeWorkspacePath),
                     ...context.fileDiffHistories.map(f => f.fileName)];
             }
+            batch.sent = true;
             const edits = await predict(connections, {
                 path,
                 language: doc.languageId, text: doc.getText(), line: pos.line, column: pos.character,
@@ -602,11 +624,22 @@ export function activate(context: vs.ExtensionContext) {
             if (origin === 'jump' && !edits.length) batch.target = undefined;
             batch.done = true;
             batch.queue.push(...edits.slice(delivered));
+            if (cache.has(batch)) {
+                if (!edits.length) cache.forget(batch);
+                else restoreSuggestion(batch.editor);
+                if (!edits.length) trace?.empty();
+                else trace?.finish(batch.first ?? (cache.has(batch) ? 'queued' : 'stale'));
+                return;
+            }
             showNext(batch);
             if (edits.length) trace?.finish(batch.first ?? (active?.early === batch ? 'queued' : 'stale'));
             else trace?.empty();
         } catch (error) {
             trace?.failure(signal, error instanceof TabDenied, error);
+            if (cache.forget(batch)) {
+                if (error instanceof TabDenied) accessDenied();
+                return;
+            }
             if (active?.early === batch) {
                 active.early = undefined;
                 if (error instanceof TabDenied) accessDenied();
@@ -710,8 +743,14 @@ export function activate(context: vs.ExtensionContext) {
                 return;
             }
         }
-        clear(p?.kind === 'edit', 'document-changed');
         const skip = documentSkipReason(event.document, true);
+        const typing = !skip && !p && !event.reason && event.contentChanges.length === 1;
+        if (typing) {
+            const candidate = batch?.sent && !batch.done && !batch.first && !batch.accepted ? batch : undefined;
+            cache.track(editor, event.contentChanges[0], candidate);
+            if (candidate && cache.has(candidate)) active = undefined;
+        }
+        clear(p?.kind === 'edit', 'document-changed', typing);
         if (skip) {
             log.begin('auto')?.finish(skip, event.document);
             return;
@@ -720,17 +759,29 @@ export function activate(context: vs.ExtensionContext) {
             log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
             return;
         }
-        const wait = debounce = { editor, inputAt: log.inputTime(),
+        const wait: Debounce = { editor, inputAt: log.inputTime(),
             version: event.document.version, start: change.rangeOffset,
-            end: change.rangeOffset + change.text.length, anchor: undefined as number | undefined };
+            end: change.rangeOffset + change.text.length };
+        debounce = wait;
         setContext('active', true);
         timer = setTimeout(() => {
             if (debounce !== wait) return;
-            debounce = undefined;
-            setContext('active', false);
-            if (sameInput(wait)) void request(editor, 'auto', undefined, wait.inputAt);
-            else cancelWait(wait, 'selection-changed');
+            // With zero debounce the selection can still be at the pre-insertion column.
+            if (!cache.empty && wait.anchor === undefined && editor.document.offsetAt(editor.selection.active) === wait.start) {
+                wait.awaitingCaret = true;
+                timer = setTimeout(() => finishDebounce(wait), 250);
+            } else finishDebounce(wait);
         }, editorDebounceMs());
+    }
+
+    function finishDebounce(wait: Debounce) {
+        if (debounce !== wait) return;
+        if (!sameInput(wait)) return clear(false, 'selection-changed');
+        if (restoreSuggestion(wait.editor)) return;
+        clearTimeout(timer);
+        debounce = undefined;
+        setContext('active', false);
+        void request(wait.editor, 'auto', undefined, wait.inputAt);
     }
 
     function sameInput(wait: Debounce, interim = false) {
@@ -759,6 +810,8 @@ export function activate(context: vs.ExtensionContext) {
         }
         if (lint && (!atAnchor(lint.batch) || !eligible(editor))) lint = undefined;
         if (debounce && !sameInput(debounce, event.kind === undefined)) return clear(true, 'selection-changed');
+        if (debounce?.awaitingCaret && debounce.anchor !== undefined) return finishDebounce(debounce);
+        if (debounce && restoreSuggestion(editor)) return;
         if (!active) return;
         if (editor !== active.editor || !eligible(editor)) return clear(true, 'selection-changed');
         if (atAnchor(active)) return active.settling?.resume();
@@ -912,6 +965,7 @@ export function activate(context: vs.ExtensionContext) {
             retryOnError();
         }),
         workspace.onDidCloseTextDocument(doc => {
+            cache.close(doc);
             if (lint?.batch.editor.document === doc) lint = undefined;
             if (active?.jump?.dest.document === doc) clear(false, 'editor-changed');
             editorContext.close(doc);
@@ -942,7 +996,7 @@ export function activate(context: vs.ExtensionContext) {
             if (event.textEditor === window.activeTextEditor) editorContext.rememberErrors(event.textEditor.document);
             selectionChanged(event);
         }),
-        { dispose() { active?.stopWarning?.(); loginRevision++; session.abort(); editorContext.reset(true); clearTimeout(timer); active?.early?.controller.abort(); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
+        { dispose() { cache.clear('reset'); active?.stopWarning?.(); loginRevision++; session.abort(); editorContext.reset(true); clearTimeout(timer); active?.early?.controller.abort(); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
     );
     return checkLogin();
 }

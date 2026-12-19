@@ -17,7 +17,7 @@ const causes = ['document-changed', 'selection-changed', 'editor-changed', 'dism
     'superseded', 'sign-out', 'reset', 'credentials-changed', 'terminal-changed', 'provider-disabled',
     'token-cancelled', 'retracted', 'apply-failed', 'failed', 'workspace-changed'] as const;
 export type CancelCause = typeof causes[number];
-type Action = 'jump-ready' | 'jump-skipped' | 'jump-accepted' | 'inline-triggered' | 'inline-provided' | 'inline-shown' | 'inline-ended' | 'jump' | 'next-queued'
+type Action = 'cache-track' | 'cache-hit' | 'cache-miss' | 'jump-ready' | 'jump-skipped' | 'jump-accepted' | 'inline-triggered' | 'inline-provided' | 'inline-shown' | 'inline-ended' | 'jump' | 'next-queued'
     | 'edit-matched' | 'prefix-matched' | 'accepted' | 'dismissed' | 'cancelled';
 type EndReason = 'dismiss-command' | 'rejected' | 'ignored' | 'unknown' | 'replaced' | 'typing';
 const networkCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN',

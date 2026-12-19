@@ -81,7 +81,7 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
         state.payloads.push(payload)
         state.sent.push(payload.currentFile)
         queueMicrotask(()=>{
-          stream.emit('response',{':status':state.httpStatus??200})
+          if (!state.delayHeaders)stream.emit('response',{':status':state.httpStatus??200})
           state.beforeFrames?.()
           if(state.deferred)return
           for(const [flag,obj] of state.frames ?? [[0,{text:'g --all'}],[2,{}]]) {
@@ -1751,7 +1751,7 @@ test('no continuation after a truncated response even if the preview was accepte
   assert.match(s.output.at(-1),/issue=missing-end/)
 })
 
-test('dismiss, undo or typing cancel a continuation and only typing schedules a debounced request',async()=>{
+test('dismiss and undo cancel a continuation, typing caches it and keeps normal debounce',async()=>{
   const states=await Promise.all(['dismiss','undo','type'].map(async action=>{
     const s=await streamingEditor()
     pushFrame(s.stream,ranged(2,2,'hello'))
@@ -1766,7 +1766,7 @@ test('dismiss, undo or typing cancel a continuation and only typing schedules a 
     if(action==='undo')s.change({document:s.vscode.window.activeTextEditor.document,reason:1,
       contentChanges:[{range:{start:{line:1}},rangeOffset:s.sent[0].contents.length,rangeLength:5,text:''}]})
     if(action==='type')s.insert('!')
-    assert.ok(signal.aborted)
+    assert.equal(signal.aborted,action!=='type')
     assert.equal(s.sent.length,2)
     return s
   }))
@@ -2266,4 +2266,229 @@ test('followup slow stream does not extend the diagnostic watch after acceptance
   s.diagnostics({uris:[doc.uri]})
   await tick()
   assert.equal(s.sent.length,2)
+})
+
+async function cacheSession(){
+  const s=await crossSession()
+  s.deferred=true
+  s.start=async()=>{
+    const done=s.command('suggest')
+    await tick()
+    return {stream:s.stream,signal:s.signal,done}
+  }
+  s.items=()=>s.inline.provideInlineCompletionItems(s.source.document,s.source.selection.active)
+  s.type=(text,back=0,delay=false)=>{
+    const e=s.source, offset=e.document.offsetAt(e.selection.active)
+    const previous=e.selection.active
+    e.replace(offset,0,text)
+    e.selection.active=delay?previous:e.document.positionAt(offset+text.length-back)
+    if (!delay)s.select({textEditor:e})
+  }
+  return s
+}
+function finishStream(stream,...messages){
+  for (const msg of messages)pushFrame(stream,msg)
+  pushFrame(stream,{},2)
+  stream.push(null)
+}
+
+test('suggestion cache matches late text before debounce and keeps next edit offsets',async t=>{
+  const s=await cacheSession()
+  t.mock.timers.enable({apis:['setTimeout']})
+  const old=await s.start()
+  s.type('b')
+  s.type('a')
+  finishStream(old.stream,ranged(1,1,'callback'),ranged(2,1,'second'))
+  await old.done
+  assert.equal(s.items()[0]?.insertText,'ck')
+  t.mock.timers.tick(300)
+  await tick()
+  assert.equal(s.sent.length,1)
+  assert.match(s.output.join(' '),/event=cache-hit/)
+  assert.doesNotMatch(s.output.join(' '),/callback|second|main\.ts/)
+  s.type('ck')
+  await tick()
+  assert.equal(s.items()[0]?.insertText,'\nsecond')
+  await s.command('dismiss')
+})
+
+test('suggestion cache waits for the real caret and accounts for an automatic pair',async()=>{
+  const s=await cacheSession()
+  const old=await s.start()
+  s.type('()',0,true)
+  finishStream(old.stream,{text:'(value)'})
+  await old.done
+  assert.equal(s.items().length,0)
+  s.source.selection.active=s.source.document.positionAt(5)
+  s.select({textEditor:s.source})
+  assert.equal(s.items()[0]?.insertText,'value')
+  await s.command('dismiss')
+})
+
+test('suggestion cache lets the first usable reply win without replacing a newer preview',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const first of ['old','new']){
+    const s=await cacheSession()
+    const old=await s.start()
+    s.type('a')
+    t.mock.timers.tick(251)
+    await tick()
+    const fresh=s.stream
+    assert.equal(s.sent.length,2)
+    if(first==='old') finishStream(old.stream,{text:'abc'})
+    else finishStream(fresh,{text:'fresh'})
+    await tick()
+    assert.equal(s.items()[0]?.insertText,first==='old'?'bc':'fresh')
+    assert.equal(first==='old'?s.signal.aborted:old.signal.aborted,true)
+    await s.command('dismiss')
+    await old.done
+  }
+})
+
+test('suggestion cache drops misses and malformed replies without losing the normal request',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const action of ['mismatch','no-tail','exact','off-caret','error']){
+    const s=await cacheSession()
+    const old=await s.start()
+    s.type('a')
+    if(action==='error')old.stream.destroy(Error('broken'))
+    else if(action==='no-tail'){
+      pushFrame(old.stream,ranged(1,1,'callback'))
+      old.stream.push(null)
+    }else finishStream(old.stream,action==='off-caret'?ranged(1,1,'different'):{text:action==='exact'?'a':'xyz'})
+    await old.done
+    assert.equal(s.items().length,0)
+    t.mock.timers.tick(251)
+    await tick()
+    assert.equal(s.sent.length,2,action)
+    assert.equal(s.sent[1].contents,'calla')
+    await s.command('dismiss')
+  }
+})
+
+test('suggestion cache invalidates on escape, focus, undo, incompatible edits, stale versions and settings',async()=>{
+  for(const action of ['dismiss','focus','undo','newline','settings','manual','close','gap','seventh']){
+    const s=await cacheSession()
+    const old=await s.start()
+    s.type('a')
+    assert.equal(old.signal.aborted,false)
+    if(action==='dismiss')await s.command('dismiss')
+    if(action==='focus')s.focus(s.dest)
+    if(action==='undo')s.change({document:s.source.document,reason:1,contentChanges:[{text:'',rangeOffset:4,rangeLength:1}]})
+    if(action==='newline')s.type('\n')
+    if(action==='settings')await s.vscode.workspace.getConfiguration().update('editor.enabled',false)
+    if(action==='manual')await s.start()
+    if(action==='close')s.close(s.source.document)
+    if(action==='gap'){s.source.document.version++;s.type('b')}
+    if(action==='seventh')for(let i=0;i<6;i++)s.type('x')
+    assert.equal(old.signal.aborted,true,action)
+    await old.done
+    assert.equal(s.items().length,0)
+    await s.command('dismiss')
+  }
+})
+
+test('suggestion cache keeps at most five outstanding replies and tracks six edits',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const s=await cacheSession()
+  const old=await s.start()
+  const second=[]
+  for(let i=0;i<6;i++){
+    s.type('a')
+    t.mock.timers.tick(251)
+    await tick()
+    second.push({signal:s.signal,stream:s.stream})
+  }
+  assert.equal(old.signal.aborted,true)
+  assert.equal(second[0].signal.aborted,false)
+  s.type('a')
+  assert.equal(second[0].signal.aborted,true)
+  finishStream(second[1].stream,{text:'aaaaaLeft'})
+  await tick()
+  assert.equal(s.items()[0]?.insertText,'Left')
+  assert.ok(second.slice(2).every(o=>o.signal.aborted))
+  await s.command('dismiss')
+  const six=await cacheSession()
+  const original=await six.start()
+  for(let i=0;i<6;i++)six.type('x')
+  finishStream(original.stream,{text:'xxxxxxY'})
+  await original.done
+  assert.equal(six.items()[0].insertText,'Y')
+  await six.command('dismiss')
+})
+
+test('suggestion cache restores a continuation and preserves the original navigation target',async()=>{
+  const s=await cacheSession()
+  const first=await s.start()
+  finishStream(first.stream,{text:'s'})
+  await first.done
+  s.type('s')
+  await tick()
+  assert.equal(s.sent.length,2)
+  s.type('(')
+  finishStream(s.stream,{text:'(value)'},target()[1])
+  await tick()
+  assert.equal(s.items()[0]?.insertText,'value)')
+  s.type('value)')
+  await tick()
+  assert.match(s.status.text,/lib\/callee.ts:2/)
+  assert.equal(s.sent.length,2)
+  await s.command('dismiss')
+})
+
+test('suggestion cache handles middle-of-line replacement and preserves unchanged text',async()=>{
+  const s=await crossSession({sourceText:'callXXX;'})
+  s.deferred=true
+  const done=s.command('suggest')
+  await tick()
+  s.source.replace(4,0,'a')
+  s.select({textEditor:s.source})
+  finishStream(s.stream,ranged(1,1,'callable;'))
+  await done
+  assert.equal(s.source.document.getText(),'callaXXX;')
+  assert.equal(s.keys['cursorTab.pending'],true)
+  let edit
+  s.source.edit=async f=>{f({replace:(range,text)=>{edit=[range.start.character,range.end.character,text]}});return true}
+  await s.command('accept')
+  assert.deepEqual(edit,[5,8,'ble'])
+  await s.command('dismiss')
+})
+
+test('suggestion cache respects access denial before the next automatic request',async t=>{
+  const s=await cacheSession()
+  t.mock.timers.enable({apis:['setTimeout']})
+  s.delayHeaders=true
+  const old=await s.start()
+  s.type('b')
+  old.stream.emit('response',{':status':403})
+  old.stream.push(null)
+  await old.done
+  t.mock.timers.tick(500)
+  await tick()
+  assert.equal(s.sent.length,1)
+  assert.match(s.status.text,/Access denied/)
+})
+
+test('suggestion cache zero debounce never predicts from the interim position inside a pair',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const hit of [true,false]){
+    const s=await cacheSession()
+    s.config['editor.debounceMs']=0
+    const old=await s.start()
+    s.type('()',0,true)
+    finishStream(old.stream,{text:hit?'(arg)':'different'})
+    await old.done
+    t.mock.timers.tick(10)
+    await tick()
+    assert.equal(s.sent.length,1)
+    s.source.selection.active=s.source.document.positionAt(5)
+    s.select({textEditor:s.source})
+    await tick()
+    t.mock.timers.tick(300)
+    await tick()
+    assert.equal(s.sent.length,hit?1:2)
+    if(hit)assert.equal(s.items()[0].insertText,'arg')
+    else assert.equal(s.sent[1].cursorPosition.column,5)
+    await s.command('dismiss')
+  }
 })

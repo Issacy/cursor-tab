@@ -49,18 +49,29 @@ test('terminal suggestions preserve surrounding input and never insert control c
   }
   const middle = snapshot('git lo --all',6,'bash')
   assert.equal(suggestion(middle,[{start:6,end:6,text:'g'}]).label,'log')
-  for (const text of ['g\nexit','g\r','g\x1b[3~','g\u202e','g\t']) {
+  for (const text of ['g\x1b[3~','g\u202e','g\t','g\x03\nexit','g\x08','g\x7f','g\u2066']) {
     assert.equal(suggestion(line,[{start:6,end:6,text}]),undefined)
   }
   assert.equal(suggestion(line,[{start:0,end:6,text:'rm'}]),undefined)
   assert.equal(suggestion(line,[{start:6,end:6,text:'g'},{start:0,end:3,text:'ls'}]).label,'log')
+})
+test('terminal truncates insertions at the first line break without trimming or skipping lines',()=>{
+  const line=snapshot('git lo --all',6,'bash')
+  const insert=text=>({start:6,end:6,text})
+  for(const eol of ['\n','\r\n','\r','\u2028','\u2029']){
+    const result=suggestion(line,[insert('g --oneline '+eol+'second\x1b'),insert('g -p')])
+    assert.deepEqual(result,{label:'log --oneline ',replacementRange:[4,6],detail:'Cursor Tab'})
+    assert.equal(suggestion(line,[insert(eol+'second')]),undefined)
+    assert.equal(suggestion(line,[insert('  '+eol+'second'),insert('g')]).label,'log')
+  }
+  assert.equal(suggestion(line,[insert('g\\n')]).label,'log\\n')
 })
 test('terminal selects only the first valid single-line insertion at the original caret',()=>{
   const line=snapshot('git lo --all',6,'bash')
   const ignored=[
     {start:0,end:3,text:'other'},
     {start:3,end:3,text:' -v'},
-    {start:6,end:6,text:'g\nnext'},
+    {start:6,end:6,text:'\nnext'},
     {start:6,end:6,text:'\x1b'},
     {start:6,end:6,text:'  '}
   ]

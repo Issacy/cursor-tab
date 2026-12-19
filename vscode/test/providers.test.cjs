@@ -1530,6 +1530,14 @@ test('terminal isolates the original command from prepend and append edits in ei
   assert.equal((await s.request('git lo'))[0].label,'log --oneline')
 })
 
+test('terminal offers only the first line of raw and ranged completions',async()=>{
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {'terminal.enabled':true,'editor.debounceMs':0})
+  for(const frame of [{text:'g --oneline\r\nsecond'},ranged(1,1,'git log --oneline\nsecond')]){
+    s.frames=[[0,frame],[2,{}]]
+    assert.deepEqual(await s.request('git lo'),[{label:'log --oneline',replacementRange:[4,6],detail:'Cursor Tab'}])
+  }
+})
+
 test('terminal logging omits sensitive input and identifies filtered output',async()=>{
   const s=await session(['terminalCompletionProvider'],undefined,{}, {verbose:true})
   await s.command('toggleLog')

@@ -208,18 +208,7 @@
       {
         "key": "tab",
         "command": "cursorTab.accept",
-        "when": "cursorTab.pending && cursorTab.canTab && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus && (!cursorTab.nativeEdit || inlineEditIsVisible)"
-      },
-      {
-        "key": "ctrl+alt+]",
-        "mac": "cmd+alt+]",
-        "command": "cursorTab.accept",
         "when": "cursorTab.pending && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus && (!cursorTab.nativeEdit || inlineEditIsVisible)"
-      },
-      {
-        "key": "tab",
-        "command": "tab",
-        "when": "cursorTab.pending && cursorTab.nativeEdit && inlineEditIsVisible && !cursorTab.canTab && editorTextFocus && !editorReadonly && !suggestWidgetVisible && !inSnippetMode && !inlineSuggestionVisible && !editorTabMovesFocus"
       },
       {
         "key": "escape",

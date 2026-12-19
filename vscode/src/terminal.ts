@@ -3,6 +3,7 @@ import type { Logging } from './logging';
 import * as vs from 'vscode';
 import { setTimeout as delay } from 'node:timers/promises';
 import { hasApi } from './proposals';
+import { requestTimeoutMs, suggestionDebounceMs } from './limits';
 import { snapshot, suggestion } from './suggestions';
 import { predict, TabDenied } from './transport';
 
@@ -48,12 +49,14 @@ export function registerTerminal(context: vs.ExtensionContext, readToken: () => 
             const doc = snapshot(input.commandLine, input.cursorIndex, terminal.state.shell ?? '', trace);
             if (!doc) { trace?.finish('terminal-input'); return []; }
             const current = controller = new AbortController();
-            const signal = AbortSignal.any([current.signal, AbortSignal.timeout(5000)]);
+            let signal = current.signal;
             const listener = token.onCancellationRequested(() => current.abort('token-cancelled'));
             try {
                 trace?.start();
                 if (trace) trace.stage = 'debounce';
-                await delay(140, undefined, { signal });
+                const debounce = suggestionDebounceMs();
+                if (debounce) await delay(debounce, undefined, { signal });
+                signal = AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]);
                 if (trace) { trace.terminalDebounced(); trace.stage = 'prepare'; }
                 const credential = await readToken();
                 signal.throwIfAborted();

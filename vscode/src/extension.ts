@@ -1,5 +1,5 @@
 import { SuggestionCache } from './suggestionCache';
-import { fileLimits } from './limits';
+import { fileLimits, requestTimeoutMs, suggestionDebounceMs } from './limits';
 import { Minimatch } from 'minimatch';
 import { createPreview } from './preview';
 import { documentPath, resolveDestination, RejectedJumps, type Destination } from './navigation';
@@ -15,6 +15,7 @@ import { type CursorTarget, Edit, HttpFailure, InvalidResponse, predict, TabDeni
 
 const secret = 'cursorTab.accessToken';
 type Debounce = {
+    historyChange: boolean;
     inputAt?: InputTime;
     editor: vs.TextEditor;
     version: number;
@@ -161,7 +162,7 @@ export function activate(context: vs.ExtensionContext) {
     }
 
     const keys = new Map<string, boolean>();
-    function setContext(key: 'active' | 'pending' | 'inline' | 'canTab' | 'nativeEdit', value: boolean) {
+    function setContext(key: 'active' | 'pending' | 'inline' | 'nativeEdit', value: boolean) {
         if (keys.get(key) === value) return;
         keys.set(key, value);
         void commands.executeCommand('setContext', 'cursorTab.' + key, value);
@@ -223,7 +224,6 @@ export function activate(context: vs.ExtensionContext) {
         setContext('pending', false);
         setContext('nativeEdit', false);
         setContext('inline', false);
-        setContext('canTab', false);
         refreshInline();
         update();
     }
@@ -243,11 +243,6 @@ export function activate(context: vs.ExtensionContext) {
     function automaticSuggestionsEnabled(languageId: string) {
         const languages = config().get<Record<string, boolean>>('editor.enabledLanguages', {});
         return (languages[languageId] ?? languages['*']) !== false;
-    }
-
-    function editorDebounceMs() {
-        const ms = config().get<number>('editor.debounceMs', 250);
-        return Number.isInteger(ms) && ms >= 0 && ms <= 2_147_483_647 ? ms : 250;
     }
 
     function documentSkipReason(doc: vs.TextDocument, automatic = false) {
@@ -341,22 +336,18 @@ export function activate(context: vs.ExtensionContext) {
         const dest = await resolveDestination(editor.document, target, batch.controller.signal, batch.paths, delta)
             .catch(() => undefined).finally(stop);
         if (active !== batch) return;
-        const nearby = dest?.document === editor.document && Math.abs(dest.position.line - editor.selection.active.line) <= 1;
-        if (!dest || nearby || documentSkipReason(dest.document, true) || rejected.has(dest)) {
+        if (!dest || documentSkipReason(dest.document, true) || rejected.has(dest)) {
             trace?.event('jump-skipped', accepted + 1);
             return showNext(batch);
         }
         if (window.activeTextEditor !== editor || editor.document.version !== batch.version ||
             !atAnchor(batch) || !eligible(editor)) return clear(true, 'editor-changed');
-        const canTab = editorContext.fusedCursorPrediction || !editor.document.lineAt(editor.selection.active.line).isEmptyOrWhitespace;
-        const shortcut = canTab ? 'Tab' : process.platform === 'darwin' ? '⌘⌥]' : 'Ctrl+Alt+]';
-        const label = vs.l10n.t('{0} → {1}', shortcut, dest.label);
+        const label = vs.l10n.t('{0} → {1}', 'Tab', dest.label);
         const hide = preview.jump(editor, dest, label);
         lint = undefined;
         batch.jump = { dest, hide };
         trace?.event('jump-ready', accepted + 1);
         setContext('pending', true);
-        setContext('canTab', canTab);
         update(label);
         if (accepted && target.shouldRetriggerCpp && dest.visible) {
             void request(dest.visible, 'jump', trace, undefined, { early: { owner: batch, position: dest.position } });
@@ -375,7 +366,6 @@ export function activate(context: vs.ExtensionContext) {
         jump.opening = true;
         jump.hide();
         setContext('pending', false);
-        setContext('canTab', false);
         const range = new vs.Range(position, position);
         try {
             const visible = window.visibleTextEditors.find(e => e.document === document);
@@ -484,11 +474,7 @@ export function activate(context: vs.ExtensionContext) {
 
     function renderNext(p: Pending) {
         const { editor } = p;
-        const doc = editor.document;
         const edit = p.queue[0];
-        const pos = editor.selection.active;
-        const canTab = p.armed || !!doc.lineAt(pos.line).text.slice(0, pos.character).trim();
-        setContext('canTab', !!canTab);
         if (p.kind === 'edit') {
             // VS Code's inlineEditIsVisible also covers edits from other providers.
             p.shown = undefined;
@@ -498,7 +484,7 @@ export function activate(context: vs.ExtensionContext) {
             return;
         }
         setContext('pending', true);
-        if (preview.show(editor, edit, !!canTab) && p.armed && !p.hover) {
+        if (preview.show(editor, edit) && p.armed && !p.hover) {
             p.hover = true;
             void commands.executeCommand('editor.action.showHover', { focus: 'noAutoFocus' });
         }
@@ -567,7 +553,7 @@ export function activate(context: vs.ExtensionContext) {
             setContext('active', true);
         }
         const controller = new AbortController();
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeoutMs)]);
         const doc = editor.document, version = doc.version, pos = early?.position ?? editor.selection.active;
         const batch: Batch = { controller, editor, version, anchor: doc.offsetAt(pos), queue: [],
             trace, accepted: 0, done: false, originalLine: pos.line, originalLines: doc.lineCount };
@@ -628,8 +614,6 @@ export function activate(context: vs.ExtensionContext) {
                 }
             });
             if (!current()) return trace?.failure(signal, false);
-            // A pure cursor reply must not chain back and forth without an intervening edit.
-            if (origin === 'jump' && !edits.length) batch.target = undefined;
             batch.done = true;
             batch.queue.push(...edits.slice(delivered));
             if (cache.has(batch)) {
@@ -686,15 +670,7 @@ export function activate(context: vs.ExtensionContext) {
             ready();
         };
         batch.settling = { from, resume };
-        timer = setTimeout(() => {
-            if (active !== batch || batch.settling?.resume !== resume) return;
-            if (atAnchor(batch)) return resume();
-            timer = setTimeout(() => {
-                if (active !== batch || batch.settling?.resume !== resume) return;
-                if (atAnchor(batch)) resume();
-                else clear(true, 'selection-changed');
-            }, 250);
-        }, 0);
+        timer = setTimeout(resume, 0);
     }
 
     function normalizedChange(p: Pending | undefined, change: vs.TextDocumentContentChangeEvent) {
@@ -765,11 +741,11 @@ export function activate(context: vs.ExtensionContext) {
             log.begin('auto')?.finish(skip, event.document);
             return;
         }
-        if (event.reason || event.contentChanges.length !== 1) {
-            log.begin('auto')?.finish(event.reason ? 'undo-redo' : 'multi-change');
+        if (event.contentChanges.length !== 1) {
+            log.begin('auto')?.finish('multi-change');
             return;
         }
-        const wait: Debounce = { editor, inputAt: log.inputTime(),
+        const wait: Debounce = { editor, inputAt: log.inputTime(), historyChange: event.reason !== undefined,
             version: event.document.version, start: change.rangeOffset,
             end: change.rangeOffset + change.text.length };
         debounce = wait;
@@ -781,7 +757,7 @@ export function activate(context: vs.ExtensionContext) {
                 wait.awaitingCaret = true;
                 timer = setTimeout(() => finishDebounce(wait), 250);
             } else finishDebounce(wait);
-        }, editorDebounceMs());
+        }, suggestionDebounceMs());
     }
 
     function finishDebounce(wait: Debounce) {
@@ -801,7 +777,8 @@ export function activate(context: vs.ExtensionContext) {
         const at = editor.document.offsetAt(editor.selection.active);
         // The selection update for typing (including auto-pairs) follows the document event.
         if (interim && at === wait.start && wait.end > wait.start) return true;
-        if (wait.anchor === undefined && at >= wait.start && at <= wait.end) wait.anchor = at;
+        // Undo and redo can restore the caret outside the edited range.
+        if (wait.anchor === undefined && (wait.historyChange || (at >= wait.start && at <= wait.end))) wait.anchor = at;
         return wait.anchor === at;
     }
 

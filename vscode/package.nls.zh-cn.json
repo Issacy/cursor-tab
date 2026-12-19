@@ -20,7 +20,7 @@
   "command.toggleLog": "切换调试日志",
   "config.editor.enabledLanguages": "**按语言启用自动补全** 使用 VS Code 语言 ID 控制自动行内补全和下一处编辑建议。具体语言的设置优先于 `*`。手动请求不受此项影响。",
   "config.editor.excludeGlobs": "**排除文件** 匹配 VS Code 返回的文件路径。使用 `**/` 匹配任意目录。清空列表可允许所有文件。",
-  "config.editor.debounceMs": "**输入防抖时间（毫秒）** 停止输入后等待多久再自动请求补全。设为 0 表示不等待。手动请求和接受建议后的续预测仍立即触发。",
+  "config.editor.debounceMs": "**编辑器与终端防抖时间（毫秒）** 编辑器自动补全和终端补全共用此延迟。设为 0 表示不等待。编辑器手动请求和接受建议后的连续预测立即触发。",
   "config.editor.maxFileChars": "**文件长度上限** 跳过超过该长度的文档。按 UTF-16 代码单元计，包含换行符。实际生效值最低为大文件裁剪阈值，最高为 5,000,000。",
   "config.editor.largeFileThresholdChars": "**大文件裁剪阈值** 文档达到该长度时开始裁剪发送的正文。取值 1～50,000，按 UTF-16 代码单元计。",
   "config.editor.largeFileContextRadius": "**大文件正文半径** 取值 0～300 行。保留光标附近最多两倍半径的正文。0 只保留光标所在行，其他行只保留换行符。"

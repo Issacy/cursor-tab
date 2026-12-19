@@ -53,21 +53,18 @@ export function createPreview(context: vs.ExtensionContext) {
         for (const type of types) editor.setDecorations(type, []);
     }
 
-    function show(editor: vs.TextEditor, edit: Edit, canTab: boolean) {
+    function show(editor: vs.TextEditor, edit: Edit) {
         const { document: doc } = editor;
         const start = doc.positionAt(edit.start);
         const end = doc.positionAt(edit.end);
         const caret = editor.selection.active;
         const delta = start.line - caret.line;
         const at = caret.isEqual(start);
-        const shortcut = process.platform === 'darwin' ? '⌘⌥]' : 'Ctrl+Alt+]';
         const range = new vs.Range(start, end);
         const old = edit.start === edit.end ? '' : doc.getText(range);
         const { hover, label, expanded } = describe(old, edit.text, doc.languageId);
-        const location = delta === 0 ? vs.l10n.t('Column {0}', start.character + 1)
+        const message = delta === 0 ? vs.l10n.t('Column {0}', start.character + 1)
             : (delta < 0 ? '↑ ' : '↓ ') + Math.abs(delta) + '  ·  ' + vs.l10n.t('Line {0}', start.line + 1);
-        const destination = at ? vs.l10n.t('Apply') : location;
-        const message = canTab ? destination : shortcut + '  ' + destination;
         const tail = doc.lineAt(caret.line).range.end;
         const marker = new vs.Range(start, start);
         editor.setDecorations(removed, old ? [range] : []);
@@ -81,7 +78,7 @@ export function createPreview(context: vs.ExtensionContext) {
             range, hoverMessage: hover,
             renderOptions: { after: {
                 backgroundColor: new vs.ThemeColor(color),
-                contentText: ' ' + label + (delta || (at && canTab) ? '' : '   ·  ' + message) + ' '
+                contentText: ' ' + label + (delta || at ? '' : '   ·  ' + message) + ' '
             } }
         }]);
         return expanded && at;

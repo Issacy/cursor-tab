@@ -68,7 +68,6 @@
   "Log timing and outcomes in this window until reload. File and command contents are excluded.": "仅在当前窗口记录耗时和结果，重载后自动关闭。不记录文件和命令内容。",
   "Insert": "插入",
   "Replace": "替换",
-  "Apply": "应用",
   "Column {0}": "第 {0} 列",
   "Line {0}": "第 {0} 行",
   "Before": "修改前",

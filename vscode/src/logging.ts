@@ -11,7 +11,7 @@ type Origin = EditorOrigin | 'terminal';
 type Outcome = 'queued' | 'cancelled' | 'stale' | 'timeout' | 'denied' | 'failed' | 'inline' | 'next-edit'
     | 'terminal-suggestion' | 'terminal-filtered' | 'no-frames' | 'no-text' | 'cursor-only'
     | 'empty-text' | 'unchanged' | 'disabled' | 'untrusted' | 'selection' | 'checking' | 'signed-out' | 'unavailable'
-    | 'language' | 'protected-file' | 'size' | 'inactive' | 'terminal-input' | 'undo-redo' | 'multi-change' | 'provider-disabled' | 'paused';
+    | 'language' | 'protected-file' | 'size' | 'inactive' | 'terminal-input' | 'multi-change' | 'provider-disabled' | 'paused';
 
 const causes = ['document-changed', 'selection-changed', 'editor-changed', 'dismissed', 'settings-changed',
     'superseded', 'sign-out', 'reset', 'credentials-changed', 'terminal-changed', 'provider-disabled',

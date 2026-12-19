@@ -1,5 +1,12 @@
 import { workspace } from 'vscode';
 
+export const requestTimeoutMs = 10_000;
+
+export function suggestionDebounceMs() {
+    const ms = workspace.getConfiguration('cursorTab').get<number>('editor.debounceMs', 250);
+    return Number.isInteger(ms) && ms >= 0 && ms <= 2_147_483_647 ? ms : 250;
+}
+
 export function fileLimits() {
     const config = workspace.getConfiguration('cursorTab');
     const bound = (key: string, min: number, max: number) => {

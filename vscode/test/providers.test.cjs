@@ -762,7 +762,6 @@ test('cross-file target-only response offers a hint, jumps via Tab and requests 
   const s=await crossSession()
   await s.ask(target())
   assert.equal(s.keys['cursorTab.pending'],true)
-  assert.equal(s.keys['cursorTab.canTab'],true)
   assert.equal(s.shows.length,0)
   assert.match(JSON.stringify(s.source.marks()),/callee\.ts.*2/)
   assert.equal(s.opens[0].authority,'ssh-remote+dev')
@@ -842,6 +841,9 @@ test('cross-file delayed stream target wins over continuation after an early acc
   await s.command('accept')
   await tick()
   assert.equal(s.payloads.length,2)
+  assert.match(JSON.stringify(s.dest.marks()),/Tab → main\.ts:1/)
+  assert.equal(s.keys['cursorTab.pending'],true)
+  await s.command('dismiss')
   assert.equal(s.dest.marks().length,0)
   assert.equal(s.keys['cursorTab.pending'],false)
 })
@@ -861,9 +863,26 @@ test('cross-file late opens cannot resurrect a dismissed hint or a stale session
   }
 })
 
-test('cross-file skips invalid, local, excluded and missing targets, keeps continuation',async()=>{
+test('Tab follows adjacent and consecutive targets from whitespace, one request per explicit jump',async()=>{
+  const s=await crossSession({sourceText:'    \n  next\n  last'})
+  await s.ask(target('main.ts',2))
+  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:2/)
+  s.frames=[target('main.ts',3),[2,{}]]
+  await s.command('accept')
+  await tick()
+  assert.equal(s.source.selection.active.line,1)
+  assert.match(JSON.stringify(s.source.marks()),/Tab → main\.ts:3/)
+  assert.equal(s.sent.length,2)
+  s.frames=[[2,{}]]
+  await s.command('accept')
+  assert.equal(s.source.selection.active.line,2)
+  assert.equal(s.sent.length,3)
+  assert.equal(s.source.document.getText(),'    \n  next\n  last')
+})
+
+test('cross-file skips invalid, excluded and missing targets, keeps continuation',async()=>{
   const s=await crossSession()
-  for(const frame of [target('../outside'),target('command:foo'),target('main.ts',1),target('lib/callee.ts',0),
+  for(const frame of [target('../outside'),target('command:foo'),target('lib/callee.ts',0),
     target('lib/callee.ts',1.5),target('lib/callee.ts',30),target('missing.ts')]){
     await s.ask(frame)
     assert.equal(s.source.marks().length,0)
@@ -999,6 +1018,44 @@ test('editor debounce follows the live setting and only delays typing',async t=>
   t.mock.timers.tick(3000)
   await tick()
   assert.equal(s.sent.length,before+1)
+})
+
+test('single undo and redo request fresh predictions at the restored caret after debounce',async t=>{
+  const s=await crossSession()
+  const change=s.change
+  t.mock.timers.enable({apis:['setTimeout']})
+  s.frames=[[2,{}]]
+  for(const reason of [1,2]){
+    s.change=event=>change({...event,reason})
+    s.source.replace(0,1,reason===1?'C':'c')
+    s.source.selection.active=s.source.document.positionAt(4)
+    s.select({textEditor:s.source})
+    t.mock.timers.tick(249)
+    await tick()
+    assert.equal(s.sent.length,reason-1)
+    t.mock.timers.tick(1)
+    await tick()
+    assert.equal(s.sent.length,reason)
+    assert.equal(s.sent.at(-1).cursorPosition.column,4)
+    assert.equal(s.sent.at(-1).contents,s.source.document.getText())
+  }
+})
+
+test('terminal shares live debounce and starts the 10 second request timeout after waiting',async t=>{
+  const delays=[],timeouts=[]
+  const timeout=AbortSignal.timeout
+  t.mock.method(AbortSignal,'timeout',ms=>{timeouts.push(ms);return timeout(ms)})
+  const s=await session(['terminalCompletionProvider'],undefined,{}, {'terminal.enabled':true},{
+    'node:timers/promises':{setTimeout:async ms=>{delays.push(ms);assert.equal(timeouts.length,0)}}
+  })
+  for(const ms of [250,710,0]){
+    if(ms!==250)s.config['editor.debounceMs']=ms
+    timeouts.length=delays.length=0
+    const items=await s.request('git lo')
+    assert.equal(items.length,1)
+    assert.deepEqual(delays,ms?[ms]:[])
+    assert.deepEqual(timeouts,[10000])
+  }
 })
 
 test('large editor requests preserve line numbers and plan edits against the original text',async()=>{
@@ -1768,7 +1825,7 @@ test('no continuation after a truncated response even if the preview was accepte
   assert.match(s.output.at(-1),/issue=missing-end/)
 })
 
-test('dismiss and undo cancel a continuation, typing caches it and keeps normal debounce',async()=>{
+test('dismiss stops predictions, undo replaces a continuation, typing caches it',async()=>{
   const states=await Promise.all(['dismiss','undo','type'].map(async action=>{
     const s=await streamingEditor()
     pushFrame(s.stream,ranged(2,2,'hello'))
@@ -1788,8 +1845,9 @@ test('dismiss and undo cancel a continuation, typing caches it and keeps normal 
     return s
   }))
   await wait(400)
-  assert.deepEqual(states.map(s=>s.sent.length),[2,2,3])
+  assert.deepEqual(states.map(s=>s.sent.length),[2,3,3])
   assert.ok(states[2].sent[2].contents.endsWith('hello!'))
+  await states[1].command('dismiss')
   await states[2].command('dismiss')
 })
 
@@ -1827,15 +1885,14 @@ test('moving away or dismissing before the debounce deadline suppresses automati
   assert.equal(s.sent.length,1)
 })
 
-test('Tab and Escape yield to native editor contexts and indentation has a separate NES shortcut',()=>{
+test('Tab is the only next edit shortcut and yields to native editor contexts',()=>{
   const keys=require('../package.json').contributes.keybindings
   const tab=keys.find(k=>k.key==='tab')
-  assert.match(tab.when,/cursorTab.canTab/)
+  assert.match(tab.when,/cursorTab.pending/)
+  assert.doesNotMatch(tab.when,/canTab/)
   assert.match(tab.when,/!cursorTab.nativeEdit \|\| inlineEditIsVisible/)
-  assert.ok(keys.some(k=>k.key==='tab'&&k.command==='tab'&&k.when.includes('!cursorTab.canTab')&&
-    k.when.includes('cursorTab.nativeEdit')&&k.when.includes('inlineEditIsVisible')))
+  assert.deepEqual(keys.filter(k=>k.key==='tab'||k.command==='cursorTab.accept'),[tab])
   assert.match(tab.when,/!inlineSuggestionVisible/)
-  assert.ok(keys.some(k=>k.command===tab.command&&k.key!=='tab'&&!k.when.includes('canTab')))
   for(const k of keys){
     assert.match(k.when,/!suggestWidgetVisible/)
     assert.match(k.when,/!inSnippetMode/)
@@ -1857,7 +1914,7 @@ test('delayed selection events preserve the prefix and next edit without revivin
     text+=part
     doc.version++
     s.change({document:doc,contentChanges:[change]})
-    await wait(20)
+    await wait(320)
     assert.equal(s.signal.aborted,false)
     offset+=part.length
     s.select({textEditor:editor})

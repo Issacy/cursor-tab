@@ -487,8 +487,7 @@ export function activate(context: vs.ExtensionContext) {
         const doc = editor.document;
         const edit = p.queue[0];
         const pos = editor.selection.active;
-        const prefix = doc.getText().slice(0, doc.offsetAt(pos));
-        const canTab = p.armed || !!prefix.slice(prefix.lastIndexOf('\n') + 1).trim();
+        const canTab = p.armed || !!doc.lineAt(pos.line).text.slice(0, pos.character).trim();
         setContext('canTab', !!canTab);
         if (p.kind === 'edit') {
             // VS Code's inlineEditIsVisible also covers edits from other providers.
@@ -577,19 +576,28 @@ export function activate(context: vs.ExtensionContext) {
             active = batch;
             update(vs.l10n.t('Predicting…'));
         }
+        let releasePlan: (() => void) | undefined;
         const current = () => active === batch || active?.early === batch || cache.has(batch);
+        const stale = () => doc.version !== version || documentSkipReason(doc, !manual) ||
+            (active === batch && (batch.editor !== window.activeTextEditor ||
+                !batch.editor.selection.active.isEqual(pos) || !eligible(batch.editor)));
+        const discard = () => {
+            trace?.finish('stale');
+            if (active === batch) clear(true);
+            else if (active?.early === batch) active.early = undefined;
+        };
         try {
             const token = await readToken();
             if (!token || !current()) return trace?.failure(signal, false);
-            if (doc.version !== version || documentSkipReason(doc, !manual) ||
-                (active === batch && (batch.editor !== window.activeTextEditor ||
-                    !batch.editor.selection.active.isEqual(pos) || !eligible(batch.editor)))) {
-                trace?.finish('stale');
-                return clear(true);
-            }
+            if (stale()) return discard();
             let delivered = 0;
             const path = documentPath(doc);
-            const context = editorContext.collect(batch.editor, options?.priority);
+            const prepared = await editorContext.collect(batch.editor, pos.line, signal, options?.priority);
+            releasePlan = prepared?.release;
+            if (!current()) return trace?.failure(signal, false);
+            signal.throwIfAborted();
+            if (!prepared || stale()) return discard();
+            const { context } = prepared;
             if (options?.lintUntil !== undefined && Date.now() <= options.lintUntil) {
                 lint = { batch, until: options.lintUntil, known: new Set(nearbyErrorKeys(doc, pos.line)), changed: false };
             }
@@ -600,8 +608,8 @@ export function activate(context: vs.ExtensionContext) {
             batch.sent = true;
             const edits = await predict(connections, {
                 path,
-                language: doc.languageId, text: doc.getText(), line: pos.line, column: pos.character,
-                offset: batch.anchor, context, limits: fileLimits(),
+                language: doc.languageId, text: prepared.source.contents, line: pos.line, column: pos.character,
+                offset: batch.anchor, prepared,
                 intent: origin === 'jump' ? 'cursor_prediction' : origin === 'lint' ? 'lint_errors' : undefined
             }, token, signal, trace, {
                 target(value) {
@@ -664,6 +672,8 @@ export function activate(context: vs.ExtensionContext) {
                     void window.showWarningMessage(message);
                 }
             }
+        } finally {
+            releasePlan?.();
         }
     }
 
@@ -996,7 +1006,7 @@ export function activate(context: vs.ExtensionContext) {
             if (event.textEditor === window.activeTextEditor) editorContext.rememberErrors(event.textEditor.document);
             selectionChanged(event);
         }),
-        { dispose() { cache.clear('reset'); active?.stopWarning?.(); loginRevision++; session.abort(); editorContext.reset(true); clearTimeout(timer); active?.early?.controller.abort(); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
+        { dispose() { cache.clear('reset'); active?.stopWarning?.(); loginRevision++; session.abort(); editorContext.dispose(); clearTimeout(timer); active?.early?.controller.abort(); active?.controller.abort(); active = undefined; signingIn?.abort(); } }
     );
     return checkLogin();
 }

@@ -123,8 +123,8 @@ export class Trace {
     private stripEol = 0;
     private detail = '';
 
-    snapshot(line: number, column: number, text: string, sentChars: number) {
-        this.write(`request caret=${line + 1}:${column + 1} chars=${text.length} eol=${text.includes('\r\n') ? 'CRLF' : 'LF'} sentChars=${sentChars}`);
+    snapshot(line: number, column: number, length: number, eol: string, sentChars: number) {
+        this.write(`request caret=${line + 1}:${column + 1} chars=${length} eol=${eol === '\r\n' ? 'CRLF' : 'LF'} sentChars=${sentChars}`);
     }
 
     context(patches: number, errors: number, files: number) {

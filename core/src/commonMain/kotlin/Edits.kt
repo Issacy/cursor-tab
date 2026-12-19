@@ -11,7 +11,7 @@ class EditPlan(private val source: String) {
         source.forEachIndexed { i, c -> if (c == '\n') add(i + 1) }
     }
     val lineCount get() = starts.size
-    private val eol = if ("\r\n" in source) "\r\n" else "\n"
+    internal val eol = if ("\r\n" in source) "\r\n" else "\n"
     private val queue = mutableListOf<Edit>()
     val edits: List<Edit> get() = queue
     private val used = mutableListOf<IntRange>()
@@ -39,6 +39,22 @@ class EditPlan(private val source: String) {
                 append('\n')
             }
         }
+    }
+
+    /** A broken trailer can only leave a contiguous insertion at the caret. */
+    fun safePrefix(caret: Int): Boolean {
+        var offset = caret
+        var inserted = 0
+        for (edit in queue) {
+            if (edit.start != edit.end || edit.text.isBlank()) return false
+            val original = edit.start - inserted
+            if (original != offset) {
+                if (inserted == 0 || original != offset + eol.length || !source.startsWith(eol, offset)) return false
+                offset = original
+            }
+            inserted += edit.text.length
+        }
+        return queue.isNotEmpty()
     }
 
     fun replace(first: Int, last: Int, replacement: String) {

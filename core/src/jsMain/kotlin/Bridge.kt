@@ -1,7 +1,6 @@
 @file:OptIn(ExperimentalJsExport::class)
 
 import tab.EditPlan
-import tab.EditHistory
 import tab.InvalidRange
 
 @JsExport
@@ -9,6 +8,7 @@ class Predictions(source: String) {
     private val plan = EditPlan(source)
 
     val lineCount get() = plan.lineCount
+    fun safePrefix(caret: Int) = plan.safePrefix(caret)
     fun requestText(cursorLine: Int, threshold: Int, radius: Int): String = plan.requestText(cursorLine, threshold, radius)
     fun tryReplace(first: Int, last: Int, text: String): String? = try {
         plan.replace(first, last, text)
@@ -20,27 +20,8 @@ class Predictions(source: String) {
 }
 
 @JsExport
-class History {
-    private val history = EditHistory()
-
-    fun configure(whitespace: Boolean, unchanged: Boolean) {
-        history.whitespaceMode = whitespace
-        history.keepWhitespace = whitespace
-        history.includeUnchanged = unchanged
-    }
-
-    fun forget(id: String) = history.forget(id)
-
-    fun record(id: String, file: String, first: Int, before: String, after: String, atEnd: Boolean) =
-        history.record(file, first, before, after, atEnd, id)
-
-    fun snapshot(): Array<HistoryGroup> = history.snapshot().map {
-        HistoryGroup(it.fileName, it.diffHistory.toTypedArray())
-    }.toTypedArray()
-}
-
-@JsExport
-class HistoryGroup(val fileName: String, val diffHistory: Array<String>)
-
-@JsExport
 class Suggestion(val start: Int, val end: Int, val text: String)
+
+@JsExport
+fun remainingSuggestion(start: Int, end: Int, text: String, anchor: Int, inserted: String, caret: Int) =
+    tab.residualEdit(tab.Edit(start, end, text), anchor, inserted, caret)?.let { Suggestion(it.start, it.end, it.text) }

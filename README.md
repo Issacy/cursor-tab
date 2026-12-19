@@ -107,7 +107,9 @@ npm run package
 
 Run `npm run icons` in `vscode/` to regenerate the extension PNG and the monochrome status bar font from the artwork in `assets/`.
 
-The Kotlin Multiplatform core maps line replacements to ordered UTF-16 edits and runs tests on JVM and JS. The VS Code adapter bundles the JS build with TypeScript. Rebuild the JS distribution after changing Kotlin. A JetBrains adapter is planned.
+The Kotlin Multiplatform core maintains versioned document mirrors, builds edit history, clips large files and maps streamed replacements to UTF-16 edits. VS Code runs this work in a bundled Node worker. After the initial snapshot the extension sends local edits to the worker, resynchronizing if a version is missed. Each prediction still sends its usual context to Cursor. No separate service or runtime is required.
+
+Rebuild the JS distribution after changing Kotlin. The JVM adapter runs the same engine on a coroutine dispatcher. A JetBrains plugin is planned.
 
 ## Acknowledgements
 

@@ -1,7 +1,16 @@
 import * as vs from 'vscode';
-import { History } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
+import { join } from 'node:path';
+import { fileLimits } from './limits';
+import type { Edit } from './transport';
+import { WorkerEngine } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
 
-type Version = { version: number; text: string };
+type Prepared = {
+    contents: string;
+    length: number;
+    eol: string;
+    lineCount: number;
+    history: { fileName: string; diffHistory: string[] }[];
+};
 type View = {
     relativeWorkspacePath: string;
     ranges: readonly vs.Range[];
@@ -17,25 +26,6 @@ type Policy = {
     useWhitespaceDiffHistory?: boolean;
     includeUnchangedLines?: boolean;
 };
-
-function recordChanges(history: History, id: string, file: string, text: string, changes: readonly vs.TextDocumentContentChangeEvent[]) {
-    // Offsets in one event refer to the same pre-edit document.
-    const ordered = [...changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
-    for (const [i, change] of ordered.entries()) {
-        const start = change.rangeOffset, end = start + change.rangeLength;
-        const from = start ? text.lastIndexOf('\n', start - 1) + 1 : 0;
-        const lf = text.indexOf('\n', end);
-        const to = lf < 0 ? text.length : text[lf - 1] === '\r' ? lf - 1 : lf;
-        const before = text.slice(from, to);
-        const after = text.slice(from, start) + change.text + text.slice(end, to);
-        history.record(id, file, change.range.start.line + 1, before.replaceAll('\r\n', '\n'), after.replaceAll('\r\n', '\n'), lf < 0);
-        // Only overlapping rows need the previous replacement when processing earlier offsets.
-        const earlier = ordered[i + 1];
-        if (earlier && earlier.rangeOffset + earlier.rangeLength >= from) {
-            text = text.slice(0, start) + change.text + text.slice(end);
-        }
-    }
-}
 
 function position(p: vs.Position) {
     return { line: p.line + 1, column: p.character + 1 };
@@ -87,11 +77,12 @@ function additionalFile(view: View, isOpen: boolean, withText: boolean) {
     };
 }
 
-export type RequestContext = ReturnType<EditorContext['collect']>;
+export type EditorRequest = NonNullable<Awaited<ReturnType<EditorContext['collect']>>>;
 
 export class EditorContext {
-    private versions = new WeakMap<vs.TextDocument, Version>();
-    private history = new History();
+    private versions = new WeakMap<vs.TextDocument, number>();
+    private readonly engine = new WorkerEngine(join(__dirname, 'worker.js'));
+    private sequence = 0;
     private readonly views = new Map<string, View>();
     private recent?: { document: vs.TextDocument; at: number; keys: string[] };
     private policy?: Policy;
@@ -108,16 +99,27 @@ export class EditorContext {
             this.nextRefresh = 0;
             this.policy = undefined;
         }
-        this.history = new History();
+        this.engine.notify('reset', {});
         this.versions = new WeakMap();
         this.recent = undefined;
         this.views.clear();
         this.configure();
     }
 
+    dispose() {
+        this.pending?.abort();
+        this.engine.dispose();
+    }
+
+    private historyPolicy() {
+        return this.policy && {
+            whitespace: this.policy.useWhitespaceDiffHistory === true,
+            unchanged: this.policy.includeUnchangedLines === true
+        };
+    }
+
     private configure() {
-        if (this.policy) this.history.configure(this.policy.useWhitespaceDiffHistory === true,
-            this.policy.includeUnchangedLines === true);
+        if (this.policy) this.engine.notify('configure', this.historyPolicy());
         for (const editor of vs.window.visibleTextEditors) this.observe(editor);
     }
 
@@ -162,7 +164,7 @@ export class EditorContext {
         const id = doc.uri.toString();
         this.views.delete(id);
         this.versions.delete(doc);
-        this.history.forget(id);
+        this.engine.notify('close', { key: id, forget: true });
         if (this.recent?.document.uri.toString() === id) this.recent = undefined;
     }
 
@@ -177,15 +179,19 @@ export class EditorContext {
         if (editor) this.observe(editor);
     }
 
+    private sync(doc: vs.TextDocument) {
+        this.engine.notify('open', { key: doc.uri.toString(), version: doc.version, text: doc.getText() });
+        this.versions.set(doc, doc.version);
+        if (this.policy) this.engine.notify('configure', this.historyPolicy());
+    }
+
     observe(editor: vs.TextEditor) {
         const doc = editor.document;
         if (!this.eligible(doc)) {
             if (!doc.isClosed) this.forget(doc);
             return;
         }
-        if (this.versions.get(doc)?.version !== doc.version) {
-            this.versions.set(doc, { version: doc.version, text: doc.getText() });
-        }
+        if (this.versions.get(doc) !== doc.version) this.sync(doc);
         const path = this.path(doc) + (doc.uri.scheme === 'vscode-notebook-cell' ? '#' + doc.uri.fragment : '');
         if (!this.allowedView(path) || !editor.visibleRanges?.length) return;
         const view = { document: doc, relativeWorkspacePath: path, ranges: editor.visibleRanges, lastViewedAt: Date.now() };
@@ -194,7 +200,7 @@ export class EditorContext {
     }
 
     close(doc: vs.TextDocument) {
-        this.versions.delete(doc);
+        if (this.versions.delete(doc)) this.engine.notify('close', { key: doc.uri.toString() });
         if (this.recent?.document === doc) this.recent = undefined;
         const view = this.views.get(doc.uri.toString());
         if (view?.document === doc) {
@@ -207,11 +213,15 @@ export class EditorContext {
         const doc = event.document;
         const previous = this.versions.get(doc);
         if (!this.eligible(doc)) return this.forget(doc);
-        if (!previous) return;
-        this.versions.set(doc, { version: doc.version, text: doc.getText() });
-        if (previous.version + 1 === doc.version && event.contentChanges.length) {
-            recordChanges(this.history, doc.uri.toString(), this.path(doc), previous.text, event.contentChanges);
-        }
+        if (previous === undefined || previous === doc.version) return;
+        if (previous + 1 !== doc.version || !event.contentChanges.length) return this.sync(doc);
+        this.engine.notify('change', {
+            key: doc.uri.toString(), path: this.path(doc), version: doc.version,
+            changes: event.contentChanges.map(c => ({
+                start: c.rangeOffset, length: c.rangeLength, line: c.range.start.line, text: c.text
+            }))
+        });
+        this.versions.set(doc, doc.version);
     }
 
     rememberErrors(doc: vs.TextDocument) {
@@ -258,14 +268,46 @@ export class EditorContext {
         return [...recent.sort((a, b) => a.lastViewedAt! - b.lastViewedAt!), ...open];
     }
 
-    collect(editor: vs.TextEditor, priority?: ReadonlySet<string>) {
-        this.observe(editor);
-        return {
-            additionalFiles: this.additional(editor),
-            fileDiffHistories: this.history.snapshot().map(g => ({
-                fileName: g.fileName, diffHistory: g.diffHistory, diffHistoryTimestamps: []
-            })),
-            linterErrors: this.diagnostics(editor.document, priority)
-        };
+    async collect(editor: vs.TextEditor, line: number, signal: AbortSignal, priority?: ReadonlySet<string>) {
+        const doc = editor.document, version = doc.version, key = doc.uri.toString();
+        const session = ++this.sequence;
+        const { threshold, radius } = fileLimits();
+        const prepare = (): Promise<Prepared | null> => this.engine.request('prepare',
+            { session, key, version, line, threshold, radius, policy: this.historyPolicy() });
+        const release = () => this.engine.notify('release', { session });
+        const transient = !this.eligible(doc);
+        const versions = this.versions;
+        try {
+            // Manual suggestions can be requested in languages excluded from automatic tracking.
+            if (transient) this.sync(doc);
+            else this.observe(editor);
+            let source = await prepare();
+            if (!source && versions === this.versions && !signal.aborted && !doc.isClosed && doc.version === version) {
+                // A lost worker or invalid delta requires one fresh snapshot.
+                this.sync(doc);
+                source = await prepare();
+            }
+            signal.throwIfAborted();
+            if (!source || versions !== this.versions || doc.isClosed || doc.version !== version) {
+                release();
+                return;
+            }
+            const context = {
+                additionalFiles: this.additional(editor),
+                fileDiffHistories: source.history.map(group => ({ ...group, diffHistoryTimestamps: [] })),
+                linterErrors: this.diagnostics(doc, priority)
+            };
+            return {
+                source, context, release,
+                replace: (first: number, last: number, text: string): Promise<{ issue?: string; edit?: Edit }> =>
+                    this.engine.request('replace', { session, first, last, text }),
+                safePrefix: (caret: number): Promise<boolean> => this.engine.request('safePrefix', { session, caret })
+            };
+        } catch (error) {
+            release();
+            throw error;
+        } finally {
+            if (transient && versions === this.versions) this.close(doc);
+        }
     }
 }

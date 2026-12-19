@@ -1,3 +1,4 @@
+import { remainingSuggestion } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
 import type * as vs from 'vscode';
 import type { Edit } from './transport';
 import type { CancelCause, Trace } from './logging';
@@ -80,18 +81,13 @@ export class SuggestionCache<T extends Request> {
             if (caret <= input.lastStart || caret > input.lastEnd) continue;
             this.entries.delete(batch);
             const edit = batch.queue[0];
-            const left = input.inserted.slice(0, caret - batch.anchor);
-            const right = input.inserted.slice(left.length);
-            if (!edit || edit.start !== batch.anchor || !edit.text.startsWith(left) ||
-                !edit.text.endsWith(right) || (right.length && edit.end !== edit.start) ||
-                edit.text.length <= input.inserted.length) {
+            const remaining = edit && remainingSuggestion(edit.start, edit.end, edit.text, batch.anchor, input.inserted, caret);
+            if (!remaining) {
                 batch.trace?.event('cache-miss', 1);
                 continue;
             }
-            // Applying this residual must reconstruct the original predicted document.
-            // Later offsets were already computed against that document.
-            const text = edit.text.slice(left.length, edit.text.length - right.length);
-            batch.queue[0] = { start: caret, end: caret + (edit.end - edit.start), text };
+            const left = input.inserted.slice(0, caret - batch.anchor);
+            batch.queue[0] = remaining;
             batch.version = doc.version;
             batch.anchor = caret;
             batch.trace?.event('cache-hit', 1);

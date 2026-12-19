@@ -109,7 +109,9 @@ npm run package
 
 在 `vscode/` 下执行 `npm run icons`，可以用 `assets/` 中的矢量图形重新生成扩展图标和状态栏单色字体。
 
-Kotlin Multiplatform 核心把按行返回的修改转换为可按顺序执行的 UTF-16 编辑操作，测试覆盖 JVM 和 JS。VS Code 插件将 Kotlin/JS 产物与 TypeScript 一起打包。修改 Kotlin 后需要重新生成 JS 产物。JetBrains 适配器计划后续实现。
+Kotlin Multiplatform 核心负责维护文档版本、生成编辑历史、裁剪大文件上下文，并把流式返回的修改转换为 UTF-16 编辑操作。VS Code 插件在随包提供的 Node 工作线程中执行这些计算。首次同步全文后，扩展宿主只向工作线程发送本地编辑增量，遇到版本跳号会重新同步。每次预测仍按原有规则向 Cursor 发送上下文。无需额外安装运行环境或启动服务。
+
+修改 Kotlin 后需要重新生成 JS 产物。JVM 端通过协程调度器在后台运行同一套核心逻辑，JetBrains 插件仍在规划中。
 
 ## 致谢
 

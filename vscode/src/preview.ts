@@ -61,14 +61,13 @@ export function createPreview(context: vs.ExtensionContext) {
         const delta = start.line - caret.line;
         const at = caret.isEqual(start);
         const shortcut = process.platform === 'darwin' ? '⌘⌥]' : 'Ctrl+Alt+]';
-        const source = doc.getText();
-        const old = source.slice(edit.start, edit.end);
+        const range = new vs.Range(start, end);
+        const old = edit.start === edit.end ? '' : doc.getText(range);
         const { hover, label, expanded } = describe(old, edit.text, doc.languageId);
         const location = delta === 0 ? vs.l10n.t('Column {0}', start.character + 1)
             : (delta < 0 ? '↑ ' : '↓ ') + Math.abs(delta) + '  ·  ' + vs.l10n.t('Line {0}', start.line + 1);
         const destination = at ? vs.l10n.t('Apply') : location;
         const message = canTab ? destination : shortcut + '  ' + destination;
-        const range = new vs.Range(start, end);
         const tail = doc.lineAt(caret.line).range.end;
         const marker = new vs.Range(start, start);
         editor.setDecorations(removed, old ? [range] : []);

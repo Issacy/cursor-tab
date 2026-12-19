@@ -6,6 +6,20 @@ const {Readable} = require('node:stream')
 const {setTimeout: wait} = require('node:timers/promises')
 const body = readFileSync(require.resolve('../dist/extension.js'),'utf8')
 
+// Deterministic delivery for tests that advance a single event-loop tick.
+// Real worker integration tests below use Node's own Worker and the packaged bundle.
+class LocalWorker extends EventEmitter {
+  runtime = new (require('../../core/build/dist/js/productionLibrary/cursor-tab-core.js').WorkerRuntime)()
+  postMessage(value) {
+    const copy = structuredClone(value)
+    queueMicrotask(()=>{
+      const reply = this.runtime.handle(copy)
+      if(reply) this.emit('message',structuredClone(reply))
+    })
+  }
+  terminate(){this.removeAllListeners()}
+}
+
 async function session(grants, root, messages = {}, initial = {}, host = {}) {
   const config = {remindProposedApi:false,...initial}
   const terminal = {state:{shell:'pwsh'},shellIntegration:{}}
@@ -95,15 +109,16 @@ async function session(grants, root, messages = {}, initial = {}, host = {}) {
     return client
   }}
   const mod={exports:{}}
-  const load=name=>host[name]??(name==='vscode'?vscode:name==='node:http2'?http:require(name))
-  new Function('module','exports','require','process','fetch',body)(mod,mod.exports,load,host.process??process,host.fetch)
+  const load=name=>host[name]??(name==='node:worker_threads'?{Worker:LocalWorker}:name==='vscode'?vscode:name==='node:http2'?http:require(name))
+  new Function('module','exports','require','process','fetch','__dirname',body)(
+    mod,mod.exports,load,host.process??process,host.fetch,require('node:path').dirname(require.resolve('../dist/extension.js')))
   state.vscode=vscode
   let credential=host.signedOut?undefined:'fake'
   const changes=new vscode.EventEmitter()
   state.setCredential=value=>{credential=value;changes.fire({key:'cursorTab.accessToken'})}
   state.secrets={get:async()=>credential,onDidChange:changes.event,
     store:async(_,value)=>state.setCredential(value),delete:async()=>state.setCredential(undefined)}
-  await mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:[],extension:{packageJSON:{version:require('../package.json').version,enabledApiProposals:grants}},
+  await mod.exports.activate({globalStorageUri:{fsPath:host.storage??root},subscriptions:state.subscriptions=[],extension:{packageJSON:{version:require('../package.json').version,enabledApiProposals:grants}},
     secrets:state.secrets})
   state.command = key=>state.commands['cursorTab.'+key]()
   state.request = line=>state.provider.provideTerminalCompletions(terminal,
@@ -319,8 +334,8 @@ test('status bar uses the custom mark and keeps the extension name accessible',a
 
 function shellEditor(s) {
   const doc = {
-    version:1,languageId:'shellscript',lineCount:2,lineAt:()=>({range:{end:{line:1,character:0}}}),uri:{scheme:'file',path:'/private/path.sh'},
-    getText:()=> '# secret_source\n', offsetAt:()=>16
+    version:1,languageId:'shellscript',lineCount:2,lineAt:()=>({text:'',range:{end:{line:1,character:0}}}),uri:{scheme:'file',path:'/private/path.sh'},
+    getText:range=>range?'# secret_source\n'.slice(doc.offsetAt(range.start),doc.offsetAt(range.end)):'# secret_source\n', offsetAt:()=>16
   }
   const pos={line:1,character:0,isEqual:other=>other===pos}
   s.vscode.window.activeTextEditor={document:doc,selections:[{}],selection:{active:pos,isEmpty:true},setDecorations(){}}
@@ -2491,4 +2506,83 @@ test('suggestion cache zero debounce never predicts from the interim position in
     else assert.equal(s.sent[1].cursorPosition.column,5)
     await s.command('dismiss')
   }
+})
+
+test('packaged Node worker mirrors deltas, previews before the trailer, and resyncs after a gap or restart',async t=>{
+  const workers=[], messages=[]
+  class Worker extends require('node:worker_threads').Worker {
+    constructor(path){super(path); workers.push(this)}
+    postMessage(message){messages.push(message);super.postMessage(message)}
+  }
+  const s=await session([],undefined,{}, {'editor.enabled':true,'editor.debounceMs':10000,
+    'editor.largeFileThresholdChars':1,'editor.largeFileContextRadius':0},{'node:worker_threads':{Worker}})
+  t.after(()=>{for(const sub of s.subscriptions)sub?.dispose?.()})
+  s.vscode.workspace.asRelativePath=uri=>uri.path.slice(1)
+  const editor=contextEditor(s,'a.ts','a\n'+'x'.repeat(100000))
+  const doc=editor.document, get=doc.getText
+  let reads=0
+  doc.getText=range=>{if(!range)reads++;return get(range)}
+  s.vscode.window.activeTextEditor=editor
+  s.activateEditor(editor)
+  assert.ok(workers[0].threadId>0)
+  editor.replace(1,0,'b')
+  editor.replace(2,0,'c')
+  s.deferred=true
+  const started=new Promise(resolve=>{s.beforeFrames=resolve})
+  const done=s.command('suggest')
+  await Promise.race([started,done])
+  assert.equal(s.sent[0]?.contents,'abc\n')
+  assert.deepEqual(s.payloads[0].fileDiffHistories[0].diffHistory,['1-|a\n1+|abc\n'])
+  pushFrame(s.stream,ranged(1,1,'abcd'))
+  const items=()=>s.inline.provideInlineCompletionItems(doc,editor.selection.active)
+  for(let i=0;i<100&&!items().length;i++)await wait(5)
+  assert.equal(items()[0]?.insertText,'d')
+  pushFrame(s.stream,{},2)
+  s.stream.push(null)
+  await done
+  assert.equal(reads,1)
+  assert.deepEqual(messages.filter(m=>m.op==='change').map(m=>m.data.changes[0].text),['b','c'])
+  assert.equal(messages.filter(m=>m.op==='release').length,1)
+  s.frames=[[2,{}]]
+  s.deferred=false
+  doc.version++
+  editor.replace(3,0,'!')
+  await s.command('suggest')
+  assert.equal(s.sent.at(-1).contents,'abc!\n')
+  assert.equal(reads,2)
+  await workers[0].terminate()
+  await s.command('suggest')
+  assert.equal(workers.length,2)
+  assert.equal(s.sent.length,3)
+  assert.equal(s.sent.at(-1).contents,'abc!\n')
+  assert.equal(reads,3)
+})
+
+test('typing during worker preparation drops the stale request and releases its plan',async t=>{
+  let resume, announce, released=0
+  const paused=new Promise(resolve=>{announce=resolve})
+  class Worker extends LocalWorker {
+    postMessage(message) {
+      if(message.op==='release')released++
+      if(message.op!=='prepare'||resume)return super.postMessage(message)
+      resume=()=>super.postMessage(message)
+      announce()
+    }
+  }
+  const s=await session([],undefined,{}, {'editor.enabled':true,'editor.debounceMs':10000},{'node:worker_threads':{Worker}})
+  t.after(()=>{for(const sub of s.subscriptions)sub?.dispose?.()})
+  s.frames=[[2,{}]]
+  s.vscode.workspace.asRelativePath=uri=>uri.path.slice(1)
+  const editor=contextEditor(s,'a.ts','old')
+  s.vscode.window.activeTextEditor=editor
+  s.activateEditor(editor)
+  const done=s.command('suggest')
+  await paused
+  editor.replace(0,3,'new')
+  resume()
+  await done
+  assert.equal(s.sent.length,0)
+  assert.equal(released,1)
+  await s.command('suggest')
+  assert.equal(s.sent[0].contents,'new')
 })

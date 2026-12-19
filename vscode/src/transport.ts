@@ -1,5 +1,5 @@
 import type { DecodeIssue, Trace } from './logging';
-import type { RequestContext } from './context';
+import type { EditorRequest } from './context';
 import type { Connections } from './connections';
 import { constants } from 'node:http2';
 import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-tab-core.js';
@@ -7,7 +7,7 @@ import { Predictions } from '../../core/build/dist/js/productionLibrary/cursor-t
 export type CursorTarget = { relativePath: string; lineNumberOneIndexed: number; shouldRetriggerCpp: boolean };
 type Candidate = { text: string; first?: number; last?: number; missingText?: boolean };
 export type Edit = { start: number; end: number; text: string };
-export type Snapshot = { path: string; language: string; text: string; line: number; column: number; offset: number; context?: RequestContext; limits?: { threshold: number; radius: number }; intent?: 'cursor_prediction' | 'lint_errors' };
+export type Snapshot = { path: string; language: string; text: string; line: number; column: number; offset: number; prepared?: EditorRequest; intent?: 'cursor_prediction' | 'lint_errors' };
 export class TabDenied extends Error {}
 
 const maxBytes = 1024 * 1024;
@@ -18,88 +18,87 @@ export class HttpFailure extends Error {
     constructor(readonly status: number) { super('Tab request failed'); }
 }
 
-// Offsets refer to the document after each preceding insertion.
-function safePrefix(source: string, offset: number, edits: Edit[]) {
-    const eol = source.includes('\r\n') ? '\r\n' : '\n';
-    let inserted = 0;
-    for (const edit of edits) {
-        if (edit.start !== edit.end || !edit.text.trim()) return false;
-        const original = edit.start - inserted;
-        if (original !== offset) {
-            if (!inserted || original !== offset + eol.length || !source.startsWith(eol, offset)) return false;
-            offset = original;
-        }
-        inserted += edit.text.length;
-    }
-    return edits.length > 0;
-}
-
 type Preview = { append(edit: Edit): void; retract(): void; target?(value: CursorTarget): void };
 type PlanOptions = { editor?: boolean; trace?: Trace };
 
-function planner(source: string, offset: number, { editor, trace }: PlanOptions, preview?: Preview) {
+function rangeIssue({ first, last, missingText }: Candidate) {
+    if (first === undefined || last === undefined || !Number.isSafeInteger(first) ||
+        !Number.isSafeInteger(last) || Math.abs(first) > 0x7fffffff || Math.abs(last) > 0x7fffffff) return 'invalid-range';
+    if (missingText) return 'missing-text';
+}
+
+function recoverable(reason: string) {
+    return ['overlap', 'out-of-bounds', 'missing-text'].includes(reason);
+}
+
+function rawInsertion(items: Candidate[], offset: number, eol: string) {
+    if (items.length === 1 && items[0].first === undefined && items[0].last === undefined) {
+        const text = items[0].text.replace(/\r?\n/g, eol);
+        return text ? [{ start: offset, end: offset, text }] : [];
+    }
+}
+
+// Terminal requests have a single command line and no editor mirror.
+export function planEdits(source: string, items: Candidate[], offset: number, { editor, trace }: PlanOptions = {}): Edit[] {
     const plan = new Predictions(source);
-    let index = 0, delivered = 0;
-    let issue: string | undefined;
-    let hold = false;
-
-    function canKeep(reason: string, edits: Edit[]) {
-        return !!editor && ['overlap', 'out-of-bounds', 'missing-text'].includes(reason) &&
-            safePrefix(source, offset, edits);
-    }
-
-    // Only advance on complete ranges. The source coordinates never change after acceptance.
-    function advance(items: Candidate[], final = false) {
-        if (issue) return;
-        for (; index < items.length; index++) {
-            const { first, last, text, missingText } = items[index];
-            if (first === undefined || last === undefined || !Number.isSafeInteger(first) ||
-                !Number.isSafeInteger(last) || Math.abs(first) > 0x7fffffff || Math.abs(last) > 0x7fffffff) {
-                issue = 'invalid-range';
-                break;
-            }
-            issue = missingText ? 'missing-text' : plan.tryReplace(first, last, text) ?? undefined;
-            if (issue) break;
-            if (final || hold || !preview) continue;
-            const edits = plan.edits();
-            if (edits.length === delivered) continue;
-            const edit = edits[delivered];
-            // Hold deletions and all edits that depend on them until the stream is validated.
-            if (!edit.text.trim()) { hold = true; continue; }
-            preview.append({ start: edit.start, end: edit.end, text: edit.text });
-            delivered++;
-        }
-        // Invalidate an unsafe preview immediately, even if the server delays the trailer.
-        if (!final && issue && delivered && !canKeep(issue, plan.edits())) preview?.retract();
-    }
-
-    function finish(items: Candidate[]): Edit[] {
-        trace?.rangesForPlan(plan.lineCount, items);
-        if (items.length === 1 && items[0].first === undefined && items[0].last === undefined) {
-            const eol = source.includes('\r\n') ? '\r\n' : '\n';
-            const text = items[0].text.replace(/\r?\n/g, eol);
-            return text ? [{ start: offset, end: offset, text }] : [];
-        }
-        advance(items, true);
-        const edits = plan.edits().map(({ start, end, text }) => ({ start, end, text }));
+    trace?.rangesForPlan(plan.lineCount, items);
+    const raw = rawInsertion(items, offset, source.includes('\r\n') ? '\r\n' : '\n');
+    if (raw) return raw;
+    for (const [index, item] of items.entries()) {
+        const issue = rangeIssue(item) ?? plan.tryReplace(item.first!, item.last!, item.text);
         if (issue) {
-            const keep = canKeep(issue, edits);
+            const keep = !!editor && recoverable(issue) && plan.safePrefix(offset);
             trace?.rejected(index, issue, keep);
             if (!keep) throw new InvalidResponse('plan');
+            break;
+        }
+    }
+    return plan.edits().map(({ start, end, text }) => ({ start, end, text }));
+}
+
+function streamPlan(plan: EditorRequest, offset: number, signal: AbortSignal, preview: Preview, trace?: Trace) {
+    const edits: Edit[] = [];
+    let index = 0, hold = false;
+    let rejected: { issue: string; keep: boolean } | undefined;
+
+    async function advance(items: Candidate[], final = false) {
+        for (; !rejected && index < items.length; index++) {
+            signal.throwIfAborted();
+            const item = items[index];
+            const invalid = rangeIssue(item);
+            const { edit, issue } = invalid ? { issue: invalid, edit: undefined }
+                : await plan.replace(item.first!, item.last!, item.text);
+            signal.throwIfAborted();
+            if (issue) {
+                const keep = recoverable(issue) && await plan.safePrefix(offset);
+                rejected = { issue, keep };
+                if (!final && !keep && edits.length) preview.retract();
+                return;
+            }
+            if (!edit) continue;
+            edits.push(edit);
+            // Hold deletions and dependent edits until the stream is validated.
+            if (!edit.text.trim()) hold = true;
+            if (!final && !hold) preview.append(edit);
+        }
+    }
+
+    async function finish(items: Candidate[]) {
+        trace?.rangesForPlan(plan.source.lineCount, items);
+        const raw = rawInsertion(items, offset, plan.source.eol);
+        if (raw) return raw;
+        await advance(items, true);
+        if (rejected) {
+            trace?.rejected(index, rejected.issue, rejected.keep);
+            if (!rejected.keep) throw new InvalidResponse('plan');
         }
         return edits;
     }
-    return { advance, finish, requestText(line: number, limits: Snapshot['limits']) {
-        return plan.requestText(line, limits?.threshold ?? 50_000, limits?.radius ?? 300);
-    } };
-}
-
-export function planEdits(source: string, candidates: Candidate[], offset: number, options: PlanOptions = {}): Edit[] {
-    return planner(source, offset, options).finish(candidates);
+    return { advance, finish };
 }
 
 export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, trace?: Trace, editor = false,
-    onDone?: (items: Candidate[]) => void, onTarget?: (target: CursorTarget) => void): Promise<Candidate[]> {
+    onDone?: (items: Candidate[]) => void | Promise<void>, onTarget?: (target: CursorTarget) => void): Promise<Candidate[]> {
     const edits: Candidate[] = [];
     let current: Candidate | undefined;
     let target: CursorTarget | undefined;
@@ -121,7 +120,6 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
             if (edits.length >= 64) reject('candidate-limit');
             edits.push(current);
             if (hasText) trace?.completedEdit();
-            if (done) onDone?.(edits);
         }
         current = undefined;
         hasText = inEdit = removeEol = false;
@@ -185,6 +183,7 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
             if (msg.doneEdit) {
                 if (!current) reject('missing-text');
                 commit(true);
+                if (onDone) await onDone(edits);
             }
         }
         if (trace) trace.stage = 'stream';
@@ -201,17 +200,18 @@ export async function decode(chunks: AsyncIterable<Buffer> | Iterable<Buffer>, t
 export async function predict(connections: Connections, doc: Snapshot, token: string, signal: AbortSignal,
     trace?: Trace, preview?: Preview): Promise<Edit[]> {
     signal.throwIfAborted();
-    const editor = !!preview;
-    const plan = planner(doc.text, doc.offset, { editor, trace }, preview);
-    const contents = editor ? plan.requestText(doc.line, doc.limits) : doc.text;
-    trace?.snapshot(doc.line, doc.column, doc.text, contents.length);
-    if (editor && doc.context) {
-        const { fileDiffHistories, linterErrors, additionalFiles } = doc.context;
+    const { text: contents, prepared } = doc;
+    const plan = prepared && preview ? streamPlan(prepared, doc.offset, signal, preview, trace) : undefined;
+    const editor = !!plan;
+    trace?.snapshot(doc.line, doc.column, prepared?.source.length ?? contents.length,
+        prepared?.source.eol ?? (contents.includes('\r\n') ? '\r\n' : '\n'), contents.length);
+    if (prepared) {
+        const { fileDiffHistories, linterErrors, additionalFiles } = prepared.context;
         trace?.context(fileDiffHistories.reduce((n, group) => n + group.diffHistory.length, 0),
             linterErrors?.errors.length ?? 0, additionalFiles.length);
     }
     const data = Buffer.from(JSON.stringify({
-        ...(editor ? doc.context : undefined),
+        ...prepared?.context,
         cppIntentInfo: editor && doc.intent ? { source: doc.intent } : undefined,
         currentFile: {
             relativeWorkspacePath: doc.path, contents, languageId: doc.language,
@@ -240,17 +240,15 @@ export async function predict(connections: Connections, doc: Snapshot, token: st
         });
         stream.end(Buffer.concat([head, data]));
         if (trace) trace.stage = 'stream';
-        const edits = await decode(stream, trace, editor, items => {
-            signal.throwIfAborted();
-            if (editor) plan.advance(items);
-        }, preview?.target);
+        const edits = await decode(stream, trace, editor, plan?.advance, preview?.target);
         signal.throwIfAborted();
         if (trace) {
             trace.stage = 'plan';
             trace.candidates = edits.length;
             trace.emptyText = edits.every(item => !item.text);
         }
-        const result = plan.finish(edits);
+        const result = plan ? await plan.finish(edits) : planEdits(contents, edits, doc.offset, { trace });
+        signal.throwIfAborted();
         trace?.planned(result);
         if (trace) {
             trace.edits = result.length;

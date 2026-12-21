@@ -287,4 +287,6 @@ Kotlin Multiplatform（KMP）核心负责文档版本管理、编辑历史计算
 
 ## 许可证与声明
 
-本项目独立开发，与 Cursor 官方无隶属关系。[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.txt)
+本项目独立开发，与 Cursor 官方无隶属关系。
+
+本项目的原创代码和文档采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。[v0.2.30](https://github.com/Issacy/cursor-tab/blob/v0.2.30/LICENSE) 及此前发布的版本仍采用 MIT 许可证。[第三方组件](THIRD_PARTY_NOTICES.txt) 保留各自原有的许可证。

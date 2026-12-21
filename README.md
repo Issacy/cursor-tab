@@ -287,4 +287,6 @@ Thanks to the [Cursor](https://cursor.com/) team for creating Cursor Tab and ins
 
 ## License and disclaimer
 
-Independent project with no affiliation with Cursor. [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+Cursor Tab is an independent project unaffiliated with Cursor.
+
+The project's own code and documentation are available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Releases through [v0.2.30](https://github.com/Issacy/cursor-tab/blob/v0.2.30/LICENSE) remain under MIT. [Third-party components](THIRD_PARTY_NOTICES.txt) retain their original licenses.

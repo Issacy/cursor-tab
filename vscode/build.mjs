@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { copyFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 
 const options = { bundle: true, platform: 'node', target: 'node20', external: ['vscode'] };
 await build({
@@ -16,6 +16,9 @@ await build({
         resolveDir: process.cwd()
     }, outfile: 'dist/worker.js'
 });
-for (const file of ['README.md', 'README.zh-CN.md', 'LICENSE', 'THIRD_PARTY_NOTICES.txt']) {
-    await copyFile('../' + file, file);
-}
+await copyFile('../LICENSE', 'LICENSE.txt');
+await copyFile('../THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_NOTICES.txt');
+await copyFile('../README.md', 'README.md');
+// vsce rewrites links only in the primary README.
+const zh = await readFile('../README.zh-CN.md', 'utf8');
+await writeFile('README.zh-CN.md', zh.replaceAll('](LICENSE)', '](LICENSE.txt)'));

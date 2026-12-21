@@ -5,7 +5,7 @@
   "icon": "assets/icon.png",
   "publisher": "Issacy",
   "description": "%description%",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE.txt",
   "repository": {
     "type": "git",
     "url": "https://github.com/Issacy/cursor-tab.git",
